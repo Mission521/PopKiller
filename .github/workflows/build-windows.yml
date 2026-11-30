@@ -20,6 +20,7 @@ jobs:
     runs-on: windows-2022
     outputs:
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      installer-name: ${{ steps.package.outputs.installer-name }}
       release-version: ${{ steps.package.outputs.release-version }}
       source-sha: ${{ steps.package.outputs.source-sha }}
     steps:
@@ -53,6 +54,7 @@ jobs:
           }
           $installer = & ./scripts/Build.ps1 @options
           "installer=$installer" >> $env:GITHUB_OUTPUT
+          "installer-name=$(Split-Path -Leaf $installer)" >> $env:GITHUB_OUTPUT
 
       - name: Upload unified installer
         id: upload
@@ -83,11 +85,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          INSTALLER_NAME: ${{ needs.build.outputs.installer-name }}
           RELEASE_VERSION: ${{ needs.build.outputs.release-version }}
           SOURCE_SHA: ${{ needs.build.outputs.source-sha }}
         run: |
-          installer="release-artifact/PopKiller-Beta${RELEASE_VERSION}-x64-setup.exe"
-          if [[ ! -s "$installer" ]]; then
+          installer="release-artifact/$INSTALLER_NAME"
+          if [[ ! -f "$installer" || ! -s "$installer" ]]; then
             echo "::error::Installer missing or empty: $installer"
             exit 1
           fi

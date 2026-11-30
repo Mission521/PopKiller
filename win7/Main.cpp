@@ -865,6 +865,7 @@ namespace
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 {
     ExceptionLog::Install();
+    ExceptionLog::SetStage(L"app_setup");
     bool autostart = LaunchedAtStartup();
     auto singleton = ::CreateMutexW(nullptr, FALSE, L"Local\\PopKiller.Win7.Main");
     if (!singleton) return 1;
@@ -890,14 +891,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
         ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     if (!::RegisterClassExW(&wc)) { ::CloseHandle(singleton); return 1; }
 
+    ExceptionLog::SetStage(L"window_creation");
     MainWindow app;
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
     HWND window = ::CreateWindowExW(WS_EX_CONTROLPARENT, WindowClass, L"PopKiller", style,
         CW_USEDEFAULT, CW_USEDEFAULT, ::MulDiv(870, WindowDpi(nullptr), 96), ::MulDiv(570, WindowDpi(nullptr), 96),
         nullptr, nullptr, instance, &app);
     if (!window) { ::CloseHandle(singleton); return 1; }
+    ExceptionLog::SetStage(L"window_activation");
     AutoStart::SyncPath();
     if (!autostart) ::ShowWindow(window, showCommand);
+    ExceptionLog::SetStage(L"running");
     MSG message{};
     BOOL result;
     while ((result = ::GetMessageW(&message, nullptr, 0, 0)) > 0)

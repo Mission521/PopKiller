@@ -62,50 +62,58 @@ namespace DarkMode
         Max
     };
 
-    using SetPreferredAppModeFn = PreferredAppMode(WINAPI*)(PreferredAppMode); // ordinal 135
-    using AllowDarkModeForWindowFn = BOOL(WINAPI*)(HWND, BOOL);                // ordinal 133（旧）
-    using AllowDarkModeForWindowExFn = bool(WINAPI*)(HWND, bool);              // ordinal 145（Win11，随主题自动切换）
-    using FlushMenuThemesFn = void(WINAPI*)();                                 // ordinal 136
+    using AllowDarkModeForAppFn = bool(WINAPI*)(bool);                          // ordinal 135 on Windows 10 1809
+    using SetPreferredAppModeFn = PreferredAppMode(WINAPI*)(PreferredAppMode); // ordinal 135 on Windows 10 1903+
+    using AllowDarkModeForWindowFn = bool(WINAPI*)(HWND, bool);                 // ordinal 133
+    using FlushMenuThemesFn = void(WINAPI*)();                                // ordinal 136
 
-    inline SetPreferredAppModeFn SetPreferredAppMode{};
     inline AllowDarkModeForWindowFn AllowDarkModeForWindow{};
-    inline AllowDarkModeForWindowExFn AllowDarkModeForWindowEx{};
     inline FlushMenuThemesFn FlushMenuThemes{};
-    inline bool Loaded = false;
 
-    inline void Load()
+    inline void Init()
     {
-        if (Loaded) return;
+        if (AllowDarkModeForWindow) return;
+
+        auto ntdll = ::GetModuleHandleW(L"ntdll.dll");
+        if (!ntdll) return;
+        using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
+        auto rtlGetVersion = reinterpret_cast<RtlGetVersionFn>(::GetProcAddress(ntdll, "RtlGetVersion"));
+        OSVERSIONINFOW version{};
+        version.dwOSVersionInfoSize = sizeof(version);
+        if (!rtlGetVersion || rtlGetVersion(&version) != 0 ||
+            version.dwMajorVersion < 10 || version.dwBuildNumber < 17763) return;
 
         HMODULE ux = ::LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-        if (!ux) return; // 加载失败不置 Loaded，下次可重试
+        if (!ux) return;
 
-        SetPreferredAppMode = reinterpret_cast<SetPreferredAppModeFn>(
-            ::GetProcAddress(ux, MAKEINTRESOURCEA(135)));
-        AllowDarkModeForWindow = reinterpret_cast<AllowDarkModeForWindowFn>(
-            ::GetProcAddress(ux, MAKEINTRESOURCEA(133)));
-        AllowDarkModeForWindowEx = reinterpret_cast<AllowDarkModeForWindowExFn>(
-            ::GetProcAddress(ux, MAKEINTRESOURCEA(145)));
+        auto appMode = ::GetProcAddress(ux, MAKEINTRESOURCEA(135));
+        auto windowMode = ::GetProcAddress(ux, MAKEINTRESOURCEA(133));
+        if (!appMode || !windowMode)
+        {
+            ::FreeLibrary(ux);
+            return;
+        }
+
+        // Windows 10 的序号 145 对应其他主题函数。窗口深色模式使用已核对的序号 133。
+        AllowDarkModeForWindow = reinterpret_cast<AllowDarkModeForWindowFn>(windowMode);
         FlushMenuThemes = reinterpret_cast<FlushMenuThemesFn>(
             ::GetProcAddress(ux, MAKEINTRESOURCEA(136)));
 
-        // 句柄常驻：函数指针在其卸载后会失效，故不 FreeLibrary
-        Loaded = true;
+        // 创建窗口前设置进程外观。保留模块引用以维持窗口和菜单函数的有效性。
+        if (version.dwBuildNumber >= 18362)
+        {
+            reinterpret_cast<SetPreferredAppModeFn>(appMode)(PreferredAppMode::AllowDark);
+        }
+        else
+        {
+            reinterpret_cast<AllowDarkModeForAppFn>(appMode)(true);
+        }
     }
 
-    // 必须在创建任何窗口之前调用一次，弹出菜单才会跟随系统主题。
-    inline void Init()
-    {
-        Load();
-        if (SetPreferredAppMode) SetPreferredAppMode(PreferredAppMode::AllowDark);
-    }
-
-    // 窗口创建后调用：让原生控件也启用深色（随主题自动切换）。
+    // 为原生窗口启用系统深色模式。
     inline void ApplyToWindow(HWND hwnd)
     {
-        if (!hwnd) return;
-        if (AllowDarkModeForWindowEx) AllowDarkModeForWindowEx(hwnd, true);
-        else if (AllowDarkModeForWindow) AllowDarkModeForWindow(hwnd, TRUE);
+        if (hwnd && AllowDarkModeForWindow) AllowDarkModeForWindow(hwnd, true);
     }
 
     // 系统主题变化时刷新已缓存的主题，使下次弹出菜单即时生效。

@@ -10,6 +10,7 @@
 #include "PopupBlocker.h"
 #include "TrayIcon.h"
 #include "AppResources.h"
+#include "ExceptionLog.h"
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
 #include <microsoft.ui.xaml.window.h>
@@ -135,6 +136,7 @@ namespace winrt::winui::implementation
 
     MainWindow::MainWindow()
     {
+        ExceptionLog::SetStage(L"window_creation");
         InitializeComponent();
         Title(L"PopKiller");
 
@@ -157,6 +159,7 @@ namespace winrt::winui::implementation
 
             });
 
+        ExceptionLog::SetStage(L"window_title_bar");
         auto titleBar = this->AppWindow().TitleBar();
         titleBar.IconShowOptions(winrt::Microsoft::UI::Windowing::IconShowOptions::HideIconAndSystemMenu);
         AppTheme::ThemeIndex = AppSettings::ReadInt(L"UI", L"Material", 0);
@@ -174,6 +177,7 @@ namespace winrt::winui::implementation
             SystemBackdrop(winrt::Microsoft::UI::Xaml::Media::MicaBackdrop());
         }
 
+        ExceptionLog::SetStage(L"window_content");
         PopupBlocker::EnsureDefaultRules();
         bool blockerEnabled = AppSettings::ReadInt(L"Blocker", L"Enabled", 0) == 1;
         if (blockerEnabled)
@@ -193,6 +197,7 @@ namespace winrt::winui::implementation
             HWND hwnd{};
             if (SUCCEEDED(native->get_WindowHandle(&hwnd)) && hwnd)
             {
+                ExceptionLog::SetStage(L"window_icon");
                 auto instance = ::GetModuleHandleW(nullptr);
                 for (auto size : { ICON_BIG, ICON_SMALL })
                 {
@@ -203,6 +208,7 @@ namespace winrt::winui::implementation
                     if (icon) ::SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
                 }
 
+                ExceptionLog::SetStage(L"window_setup");
                 UINT dpi = ::GetDpiForWindow(hwnd);
                 this->AppWindow().Resize({
                     ::MulDiv(kInitWinW, dpi, 96),
@@ -210,7 +216,9 @@ namespace winrt::winui::implementation
 
                 ::SetWindowSubclass(hwnd, MinSizeSubclass, 0, 0);
                 TrayIcon::Init(hwnd);
+                ExceptionLog::SetStage(L"window_theme");
                 DarkMode::ApplyToWindow(hwnd);
+                ExceptionLog::SetStage(L"window_callbacks");
 
                 auto weakThis = get_weak();
 

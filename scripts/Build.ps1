@@ -264,10 +264,9 @@ try {
 
     $phase = '编译统一安装包'
     Write-Host "[$phase]"
-    & (Join-Path $root 'installer/New-Setup.ps1') -Version $Version -OutputDir $OutputDir `
+    $setup = & (Join-Path $root 'installer/New-Setup.ps1') -Version $Version -OutputDir $OutputDir `
         -AppOutput $winUiOutput -Win7AppOutput $win7Output -Iscc $Iscc
-    $setup = Join-Path $OutputDir "PopKiller-Beta$Version-x64-setup.exe"
-    if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "缺少安装包：$setup" }
+    if (-not $setup -or -not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "缺少安装包：$setup" }
     Write-Output $setup
 } catch {
     throw "[$phase] $($_.Exception.Message)"

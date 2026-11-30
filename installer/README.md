@@ -8,10 +8,10 @@
 
 ```powershell
 pwsh -File scripts\Build.ps1
-pwsh -File scripts\Build.ps1 -Version 0.11.1 -OutputDir 'D:\Build Output'
+pwsh -File scripts\Build.ps1 -Version 0.11.2 -OutputDir 'D:\Build Output'
 ```
 
-使用脚本的完整路径即可从其他目录运行。可用 `-MSBuild`、`-PythonExe` 或 `-Iscc` 指定工具路径。默认版本取自 `VERSION`，统一安装包输出到 `dist\PopKiller-Beta<版本>-x64-setup.exe`。
+使用脚本的完整路径即可从其他目录运行。可用 `-MSBuild`、`-PythonExe` 或 `-Iscc` 指定工具路径。默认版本取自 `VERSION`，统一安装包输出到 `dist\PopKiller-<版本>-x64-setup.exe`。
 
 脚本将 WinUI NuGet 依赖还原到 `packages\`，为 Win7 模型生成准备独立的 Python 环境，并编译两个 Release x64 项目。WinUI 通知资源 DLL 优先取自本机 Windows App SDK 2.4.0。缺少匹配文件时，首次构建会下载微软的重分发包（约 512 MB），此后复用提取的资源。
 
@@ -21,7 +21,7 @@ pwsh -File scripts\Build.ps1 -Version 0.11.1 -OutputDir 'D:\Build Output'
 
 ### 发布预发行版
 
-将 `v0.11.1` 这类版本标签推送到 `Mission521/PopKiller`。构建成功后，GitHub Actions 会公开标题为 `PopKiller 0.11.1` 的预发行版，并附上 `PopKiller-Beta0.11.1-x64-setup.exe`。[Releases](https://github.com/Mission521/PopKiller/releases)
+将 `v0.11.2` 这类版本标签推送到 `Mission521/PopKiller`。构建成功后，GitHub Actions 会公开标题为 `PopKiller 0.11.2` 的预发行版，并附上 `PopKiller-0.11.2-x64-setup.exe`。[Releases](https://github.com/Mission521/PopKiller/releases)
 
 两个脚本默认只推送 `master`。指定发布参数后，脚本会原子推送分支和本次附注标签。运行前确认 `origin` 指向 `Mission521/PopKiller`。推送成功后可在 Actions 查看进度。若推送失败，修正错误后可用同一命令重试。
 
@@ -29,15 +29,15 @@ Windows 使用 PowerShell 7，默认要求工作区干净。可用 `-Version` �
 
 ```powershell
 pwsh -File scripts/Publish-Release.ps1 -IncludeAllChanges
-pwsh -File scripts/Publish-Release.ps1 -Version 0.11.1
-pwsh -File scripts/Publish-Release.ps1 -PushTag -Version 0.11.1
+pwsh -File scripts/Publish-Release.ps1 -Version 0.11.2
+pwsh -File scripts/Publish-Release.ps1 -PushTag -Version 0.11.2
 ```
 
 macOS 使用系统 Bash 和 Git。脚本提交所有非忽略改动。`-v` 用于发布，可以直接传入版本号，或在脚本提示时输入。`VERSION` 可由维护者在运行前自行修改。
 
 ```bash
 bash scripts/release.sh
-bash scripts/release.sh -v 0.11.1
+bash scripts/release.sh -v 0.11.2
 bash scripts/release.sh -v
 ```
 
@@ -80,7 +80,7 @@ python win7\TestModels.py
 
 1. **先备份**安装目录（默认 `C:\PopKiller`）里的 `rules.json`、`winui.ini`、`labels.json` 与 `StaticML\` 文件夹；
 2. 在「设置 → 应用 → 已安装的应用」中卸载 PopKiller（MSI 卸载会清理运行期数据）；
-3. 运行新的 `PopKiller-Beta<x.y.z>-x64-setup.exe`；
+3. 运行新的 `PopKiller-<版本>-x64-setup.exe`；
 4. 把备份的文件放回安装目录，重启程序即可恢复规则与模型。
 
 ## 旧 MSI（已弃用）

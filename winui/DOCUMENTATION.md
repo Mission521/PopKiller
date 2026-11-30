@@ -306,7 +306,7 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 
 `DailyLogs::Maintain()` 按本地日期清理程序目录 `logs` 下的过期日志。两版在主实例启动时执行清理和旧文本迁移，运行期间每分钟检查一次。拦截记录缓冲会携带记录日期，写线程在持有文件锁时核对日期。
 
-`ExceptionLog::Install()` 安装应用的 C++ 和原生未处理异常处理器，WinUI 的 XAML 未处理异常也复用同一写入入口。异常以 UTF-8 文本直接追加到当天的 `diagnostic-YYYY-MM-DD.log`。记录包含本地时间、类型、代码、线程 ID 和可用的消息，随后退出进程。
+`ExceptionLog::Install()` 安装应用的 C++ 和原生未处理异常处理器，WinUI 的 XAML 未处理异常也复用同一写入入口。异常以 UTF-8 文本直接追加到当天的 `diagnostic-YYYY-MM-DD.log`。记录包含本地时间、类型、代码、线程 ID、所处阶段和可用的消息，随后退出进程。原生异常记录指令地址及可解析的模块名和偏移。访问冲突还记录读、写或执行类型及访问地址。
 
 ## AppTheme.h（主题与标题栏）
 
@@ -320,11 +320,11 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `Init()` | 无 | `void` | 创建窗口前调用，`SetPreferredAppMode(AllowDark)` 让原生弹出菜单跟随系统主题 |
+| `Init()` | 无 | `void` | 创建窗口前调用，按系统构建号选择深色模式入口，让原生弹出菜单跟随系统主题 |
 | `ApplyToWindow(hwnd)` | 窗口句柄 | `void` | 让该窗口的原生控件启用深色 |
 | `RefreshMenus()` | 无 | `void` | 系统主题变化时刷新菜单主题缓存 |
 
-动态加载 `uxtheme.dll` 序号导出：135（SetPreferredAppMode）、133/145（AllowDarkModeForWindow[WithParentFallback]）、136（FlushMenuThemes）。
+在 Windows 10 1809 及以上动态加载 `uxtheme.dll`。序号 135 在 1809 使用 `AllowDarkModeForApp`，从 1903 起使用 `SetPreferredAppMode`。窗口使用序号 133，菜单主题刷新使用序号 136。
 
 ## MainWindow.xaml.cpp（主窗口）
 

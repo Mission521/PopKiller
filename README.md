@@ -80,7 +80,7 @@
 
 两种方式任选：
 
-1. **安装包（推荐）**：下载 `PopKiller-Beta<x.y.z>-x64-setup.exe` 并双击安装。[Releases](https://github.com/Mission521/PopKiller/releases)
+1. **安装包（推荐）**：下载 `PopKiller-<版本>-x64-setup.exe` 并双击安装。[Releases](https://github.com/Mission521/PopKiller/releases)
    - 统一安装包根据系统自动选择版本。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 3 版；
    - 机器级安装（需管理员权限），中文界面，默认目录 `C:\PopKiller`；
    - 安装时可勾选「创建桌面快捷方式」与「开机自动启动」；

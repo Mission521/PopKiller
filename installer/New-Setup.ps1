@@ -6,7 +6,7 @@
 #
 # 用法（在仓库根或任意位置）：
 #   pwsh -File installer\New-Setup.ps1
-#   pwsh -File installer\New-Setup.ps1 -Version 0.11 -SetupName PopKiller-Beta0.11-x64-setup
+#   pwsh -File installer\New-Setup.ps1 -Version 0.11.2
 #
 # 说明：脚本把 VC++ 运行时（app-local）与打包所需文件放进临时舞台，排除 pdb/lib/exp 与运行期文件，
 #       再调用 ISCC 编译 installer\PopKiller.iss。产物默认输出到 dist\。
@@ -33,7 +33,7 @@ if (-not $AppOutput) { $AppOutput = Join-Path $root "x64\Release\winui" }
 if (-not $Win7AppOutput) { $Win7AppOutput = Join-Path $root "x64\Release\win7" }
 if (-not $OutputDir) { $OutputDir = Join-Path $root "dist" }
 $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
-if (-not $SetupName) { $SetupName = "PopKiller-Beta$Version-x64-setup" }
+if (-not $SetupName) { $SetupName = "PopKiller-$Version-x64-setup" }
 $issPath = Join-Path $PSScriptRoot "PopKiller.iss"
 $outExe = Join-Path $OutputDir "$SetupName.exe"
 
@@ -118,6 +118,7 @@ try {
     $files = (Get-ChildItem $stage, $win7Stage -Recurse -File | Measure-Object).Count
     $f = Get-Item $outExe
     Write-Host ("完成：{0}  ({1:N2} MB, {2} 个文件)" -f $f.Name, ($f.Length / 1MB), $files)
+    Write-Output $outExe
 }
 finally {
     if ($pendingExe) { Remove-Item -LiteralPath $pendingExe -ErrorAction SilentlyContinue }

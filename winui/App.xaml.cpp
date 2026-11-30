@@ -153,7 +153,9 @@ namespace winrt::winui::implementation
     {
         ExceptionLog::Install();
 
+        ExceptionLog::SetStage(L"app_theme");
         DarkMode::Init();
+        ExceptionLog::SetStage(L"app_init");
 
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
             {
@@ -171,6 +173,7 @@ namespace winrt::winui::implementation
 
     void App::OnLaunched([[maybe_unused]] LaunchActivatedEventArgs const& e)
     {
+        ExceptionLog::SetStage(L"app_activation");
         std::wstring action, exeParam;
         int argc = 0;
         LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
@@ -213,6 +216,7 @@ namespace winrt::winui::implementation
             return;
         }
 
+        ExceptionLog::SetStage(L"app_setup");
         DailyLogs::Maintain(true);
         m_logMaintenance = DispatcherTimer();
         m_logMaintenance.Interval(std::chrono::minutes(1));
@@ -227,6 +231,7 @@ namespace winrt::winui::implementation
 
         window = make<MainWindow>();
 
+        ExceptionLog::SetStage(L"notification_registration");
         // 注册 Windows 通知激活：unpackaged 应用必须显式 Register，
         // 并订阅运行中点击通知的 NotificationInvoked。
         //
@@ -270,6 +275,7 @@ namespace winrt::winui::implementation
                 });
         }
 
+        ExceptionLog::SetStage(L"window_activation");
         if (isAutoStart)
         {
             TrayIcon::HideToTray();
@@ -278,6 +284,7 @@ namespace winrt::winui::implementation
         {
             window.Activate();
         }
+        ExceptionLog::SetStage(L"running");
     }
 
     void App::OnNotificationInvoked(AppNotificationManager const&, AppNotificationActivatedEventArgs const& args)

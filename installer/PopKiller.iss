@@ -1,10 +1,10 @@
 ﻿; PopKiller.iss —— Inno Setup 脚本（机器级安装 / 简体中文界面）
 ;
 ; 通常不直接编译本文件，而是用打包脚本生成（脚本会先用临时舞台整理文件）：
-;   pwsh -File installer\New-Setup.ps1 -Version 0.11
+;   pwsh -File installer\New-Setup.ps1
 ;
 ; 也可单独编译（StageDir 默认指向构建输出）：
-;   ISCC.exe /DAppVer=0.11 installer\PopKiller.iss
+;   ISCC.exe installer\PopKiller.iss
 ;
 ; 行为对齐原 MSI：
 ;   * 机器级安装（需管理员），默认目录 C:\PopKiller，简体中文界面
@@ -21,13 +21,18 @@
   #define Win7StageDir "..\x64\Release\win7"
 #endif
 #ifndef AppVer
-  #define AppVer "0.11"
+  #define VersionFile FileOpen(AddBackslash(SourcePath) + "..\VERSION")
+  #if !VersionFile
+    #error "Cannot open VERSION. Specify /DAppVer to supply the version explicitly."
+  #endif
+  #define AppVer FileRead(VersionFile)
+  #call FileClose(VersionFile)
 #endif
 #ifndef OutDir
   #define OutDir "..\dist"
 #endif
 #ifndef SetupName
-  #define SetupName "PopKiller-Setup"
+  #define SetupName "PopKiller-" + AppVer + "-x64-setup"
 #endif
 
 #define AppName "PopKiller"
@@ -40,7 +45,7 @@
 AppId=PopKiller
 AppName={#AppName}
 AppVersion={#AppVer}
-AppVerName={#AppName} Beta {#AppVer}
+AppVerName={#AppName} {#AppVer}
 AppPublisher={#AppPublisher}
 AppPublisherURL=https://github.com/lmg325586/PopKiller
 AppSupportURL=https://github.com/lmg325586/PopKiller
