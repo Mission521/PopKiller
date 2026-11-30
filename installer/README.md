@@ -19,6 +19,28 @@ pwsh -File scripts\Build.ps1 -Version 0.11.1 -OutputDir 'D:\Build Output'
 
 推送到 `master` 会触发构建。也可在 **Actions → Build Windows installer → Run workflow** 中指定版本手动构建。成功后在运行详情的 **Artifacts** 下载 `PopKiller-x64-setup`。
 
+### 发布预发行版
+
+将 `v0.11.1` 这类版本标签推送到 `Mission521/PopKiller`。构建成功后，GitHub Actions 会公开标题为 `PopKiller 0.11.1` 的预发行版，并附上 `PopKiller-Beta0.11.1-x64-setup.exe`。[Releases](https://github.com/Mission521/PopKiller/releases)
+
+两个脚本默认只推送 `master`。指定发布参数后，脚本会原子推送分支和本次附注标签。运行前确认 `origin` 指向 `Mission521/PopKiller`。推送成功后可在 Actions 查看进度。若推送失败，修正错误后可用同一命令重试。
+
+Windows 使用 PowerShell 7，默认要求工作区干净。可用 `-Version` 更新并提交 `VERSION`，用 `-IncludeAllChanges` 一并提交其他已暂存、未暂存和未忽略的 Git 改动。使用 `-PushTag` 发布时必须提供 `-Version`。
+
+```powershell
+pwsh -File scripts/Publish-Release.ps1 -IncludeAllChanges
+pwsh -File scripts/Publish-Release.ps1 -Version 0.11.1
+pwsh -File scripts/Publish-Release.ps1 -PushTag -Version 0.11.1
+```
+
+macOS 使用系统 Bash 和 Git。脚本提交所有非忽略改动。`-v` 用于发布，可以直接传入版本号，或在脚本提示时输入。`VERSION` 可由维护者在运行前自行修改。
+
+```bash
+bash scripts/release.sh
+bash scripts/release.sh -v 0.11.1
+bash scripts/release.sh -v
+```
+
 ## 使用已有构建打包
 
 ```powershell

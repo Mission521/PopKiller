@@ -4,7 +4,7 @@
 > 通过黑白名单规则、共享规则库、启发式特征打分与静态机器学习模型，自动识别并关闭广告及流氓软件弹窗。
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.txt)
-[![Release](https://img.shields.io/github/v/release/lmg325586/PopKiller?include_prereleases)]()
+[![Release](https://img.shields.io/github/v/release/Mission521/PopKiller?include_prereleases)](https://github.com/Mission521/PopKiller/releases)
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
 [![All Contributors](https://img.shields.io/badge/all_contributors-1-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
@@ -80,7 +80,7 @@
 
 两种方式任选：
 
-1. **安装包（推荐）**：从 [Releases](https://github.com/lmg325586/PopKiller/releases) 下载 `PopKiller-Beta<x.y.z>-x64-setup.exe`，双击安装。
+1. **安装包（推荐）**：下载 `PopKiller-Beta<x.y.z>-x64-setup.exe` 并双击安装。[Releases](https://github.com/Mission521/PopKiller/releases)
    - 统一安装包根据系统自动选择版本。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 3 版；
    - 机器级安装（需管理员权限），中文界面，默认目录 `C:\PopKiller`；
    - 安装时可勾选「创建桌面快捷方式」与「开机自动启动」；
