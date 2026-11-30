@@ -1,0 +1,148 @@
+"""Compile the two checked-in ONNX classifiers to C++ data for the Win32 build."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+import re
+
+import onnx
+from onnx import TensorProto, helper
+
+
+FEATURE_COUNT = 27
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def attributes(node):
+    return {attr.name: helper.get_attribute_value(attr) for attr in node.attribute}
+
+
+def read_model(directory, manifest, kind, operators):
+    name = f"popup_{kind}.onnx"
+    require(manifest["models"][kind] == name, f"Expected {name}")
+    data = (directory / name).read_bytes()
+    require(hashlib.sha256(data).hexdigest() == manifest["sha256"][kind], f"{name}: SHA-256 mismatch")
+    model = onnx.load_model_from_string(data)
+    onnx.checker.check_model(model)
+    graph = model.graph
+    require(len(graph.input) == 1 and not graph.initializer and not graph.sparse_initializer,
+            f"{name}: unsupported inputs")
+    tensor = graph.input[0].type.tensor_type
+    dims = tensor.shape.dim
+    require(tensor.elem_type == TensorProto.FLOAT and len(dims) == 2 and
+            dims[1].dim_value == FEATURE_COUNT, f"{name}: expected {FEATURE_COUNT} float features")
+
+    feature_nodes = list(graph.node)[:-2]
+    label, probabilities = graph.node[-2:]
+    require([(n.domain, n.op_type) for n in graph.node] ==
+            [("ai.onnx.ml", op) for op in operators] + [("", "Cast"), ("ai.onnx.ml", "ZipMap")],
+            f"{name}: unsupported operators")
+    value = graph.input[0].name
+    for node in feature_nodes:
+        require(list(node.input) == [value], f"{name}: feature chain mismatch")
+        value = node.output[0]
+    require(list(label.input) == [value] and attributes(label) == {"to": TensorProto.INT64} and
+            graph.output[0].name == label.output[0] and
+            list(probabilities.input) == [feature_nodes[-1].output[1]],
+            f"{name}: expected int64 classifier labels")
+    return [attributes(node) for node in feature_nodes]
+
+
+def float_literal(value):
+    require(math.isfinite(value), "Model parameters must be finite")
+    return float(value).hex() + "f"
+
+
+def rf_arrays(model):
+    require(model["classlabels_int64s"] == [0, 1] and model["post_transform"] == b"NONE" and
+            not model.get("base_values") and not any(key.endswith("_as_tensor") for key in model) and
+            set(model["class_ids"]) == {0} and
+            all(x >= 0 for x in model["class_weights"]), "Unsupported random forest score format")
+    keys = ("nodes_treeids", "nodes_nodeids", "nodes_featureids", "nodes_modes",
+            "nodes_values", "nodes_truenodeids", "nodes_falsenodeids", "nodes_missing_value_tracks_true")
+    rows = list(zip(*(model[k] for k in keys), strict=True))
+    indexes = {(tree, node): index for index, (tree, node, *_) in enumerate(rows)}
+    require(len(indexes) == len(rows) and rows, "Duplicate or missing tree nodes")
+    votes = {}
+    for tree, node, weight in zip(model["class_treeids"], model["class_nodeids"], model["class_weights"], strict=True):
+        require((tree, node) not in votes, "Duplicate tree leaf vote")
+        votes[tree, node] = weight
+
+    trees = sorted({row[0] for row in rows})
+    roots = [indexes[tree, 0] for tree in trees]
+    children = set()
+    nodes = []
+    for tree, node, feature, mode, threshold, yes, no, missing in rows:
+        if mode == b"LEAF":
+            nodes.append((-1, -1, -1, votes.pop((tree, node))))
+        else:
+            require(mode == b"BRANCH_LEQ" and 0 <= feature < FEATURE_COUNT and missing == 0 and
+                    yes > node and no > node and yes != no, "Unsupported tree branch")
+            branches = (indexes[tree, yes], indexes[tree, no])
+            require(not children.intersection(branches), "Tree node has multiple parents")
+            children.update(branches)
+            nodes.append((feature, *branches, threshold))
+    require(not votes and children | set(roots) == set(range(len(rows))), "Unconnected tree nodes")
+    return roots, nodes
+
+
+def generate(directory):
+    manifest = json.loads((directory / "popup_models.json").read_text(encoding="utf-8"))
+    version = manifest["version"]
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) and manifest["feature_count"] == FEATURE_COUNT,
+            "Unexpected model version or feature count")
+    rf, = read_model(directory, manifest, "rf", ["TreeEnsembleClassifier"])
+    scaler, lr = read_model(directory, manifest, "lr", ["Scaler", "LinearClassifier"])
+    require(lr["classlabels_ints"] == [0, 1] and lr["post_transform"] == b"LOGISTIC" and
+            lr.get("multi_class", 0) == 0 and len(lr["intercepts"]) == 2 and
+            len(lr["coefficients"]) == 2 * FEATURE_COUNT and
+            len(scaler["scale"]) == len(scaler["offset"]) == FEATURE_COUNT,
+            "Unsupported logistic regression parameters")
+    roots, nodes = rf_arrays(rf)
+
+    lines = ["// Generated by GenerateModels.py", "#pragma once", "", "namespace EmbeddedModels",
+             "{", f'    inline constexpr wchar_t Version[] = L"{version}";',
+             f"    inline constexpr unsigned FeatureCount = {FEATURE_COUNT};",
+             "    struct TreeNode { int feature; int yes; int no; float value; };",
+             "    inline constexpr TreeNode Nodes[] = {"]
+    lines.extend(f"        {{ {feature}, {yes}, {no}, {float_literal(value)} }}," for feature, yes, no, value in nodes)
+    lines.append("    };")
+    for name, kind, values in (
+        ("Roots", "int", roots),
+        ("Offsets", "float", scaler["offset"]),
+        ("Scales", "float", scaler["scale"]),
+        ("Coefficients", "float", lr["coefficients"]),
+        ("Intercepts", "float", lr["intercepts"]),
+    ):
+        lines.append(f"    inline constexpr {kind} {name}[] = {{")
+        literals = [float_literal(v) if kind == "float" else str(v) for v in values]
+        for offset in range(0, len(literals), 8):
+            lines.append("        " + ", ".join(literals[offset:offset + 8]) + ",")
+        lines.append("    };")
+    lines.extend(("}", ""))
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("models", type=Path)
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+    try:
+        content = generate(args.models)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        if not args.output.is_file() or args.output.read_text(encoding="utf-8") != content:
+            temporary = args.output.with_suffix(".tmp")
+            temporary.write_text(content, encoding="utf-8", newline="\n")
+            temporary.replace(args.output)
+    except (ValueError, KeyError, IndexError, TypeError, OSError, onnx.checker.ValidationError) as error:
+        parser.exit(1, f"Embedded model generation failed: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

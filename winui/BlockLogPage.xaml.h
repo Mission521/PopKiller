@@ -66,13 +66,13 @@ namespace winrt::winui::implementation
 
     private:
         void Load(bool force = false);
-        void ReloadFromFile();
+        void ReloadFromFile(std::wstring const& path);
         winrt::fire_and_forget ClearLogWithConfirm();
         void ApplyFilter();
         void Timer_Tick(winrt::Windows::Foundation::IInspectable const&, winrt::Windows::Foundation::IInspectable const&);
         void AddRuleFromSelection(bool whitelist);
 
-        void AppendNewLines();
+        void AppendNewLines(std::wstring const& path);
         std::wstring ExtractKey(std::wstring const& raw, LogGroup& g);
         bool GroupPassFilter(LogGroup const& g, std::wstring const& filterTag, std::wstring const& reasonTag,
             std::wstring const& searchText, int threshold);
@@ -106,6 +106,7 @@ namespace winrt::winui::implementation
         std::wstring m_selectedRaw;
 
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_timer{ nullptr };
+        uint32_t m_logDay{};
         uint64_t m_lastWrite{ 0 };
         uint64_t m_seq = 0;
 

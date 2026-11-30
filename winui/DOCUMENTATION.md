@@ -109,9 +109,9 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `LogPath()` | 无 | `std::wstring` | `blocklog.txt` 路径 |
+| `LogPath(day)` | 日期，默认当天 | `std::wstring` | `logs\blocklog-YYYY-MM-DD.txt` 路径 |
 | `FlushLog()` | 无 | `void` | 把日志缓冲立即落盘 |
-| `ClearLog()` | 无 | `void` | 丢弃日志缓冲并截断 `blocklog.txt` |
+| `ClearLog(day)` | 待清空日期，默认当天 | `void` | 日期仍为当天时丢弃缓冲并截断当天的拦截日志 |
 | `WildcardMatch(str, pat)` | 目标串、模式 | `bool` | 大小写不敏感，支持 `*`/`?`；超长或多 `*` 的 pattern 退化为精确比较 |
 | `InitSelfExeName()` | 无 | `void` | 置 `SelfExeName`（自身 exe 小写名） |
 | `LooksLikePopup(hwnd)` | 窗口句柄 | `bool` | owner/toolwin/不可调且无最小化 |
@@ -302,18 +302,11 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 全局常量：`WM_TRAYICON`, `IDM_SHOW`, `IDM_EXIT`, `IDM_TOGGLE`, `IDM_PAUSE_*`, `IDM_RESUME`。
 全局状态：`Hwnd`, `Visible`, `OnHideToTray`, `OnRestoreFromTray`, `OnExitRequested`, `IconNormal`, `IconGray`。
 
-## CrashpadReport.h（崩溃转储，基于 Crashpad）
+## 当日日志和异常退出
 
-| 函数 | 输入 | 输出 | 说明/副作用 |
-|---|---|---|---|
-| `Init()` | 无 | `bool` | 启动同目录 `crashpad_handler.exe`，数据库为 `<exe 目录>\crashpad`，带 `--no-upload`；handler 缺失时静默禁用 |
-| `ReportFatal(reason)` | 原因文本 | `void` | 写 `crash.log`，用 `DumpWithoutCrash` 取一份快照，提示用户后结束进程 |
-| `WriteCrashLog(line)` | 文本 | `void` | 追加 `crash.log`（UTF-8、带时间戳） |
-| `LogPendingReports()` | 无 | `void` | 启动时把上次未处理的 dump 数量记进 `crash.log`，不弹窗打扰 |
+`DailyLogs::Maintain()` 按本地日期清理程序目录 `logs` 下的过期日志。两版在主实例启动时执行清理和旧文本迁移，运行期间每分钟检查一次。拦截记录缓冲会携带记录日期，写线程在持有文件锁时核对日期。
 
-原生崩溃由 Crashpad handler 生成标准 minidump，不再使用 `MiniDumpWriteDump`。`App::App()` 调用 `Init()`；XAML `UnhandledException` 走 `ReportFatal()`（Release 亦生效）。
-
-构建依赖 Crashpad 预编译包，默认路径 `$(MSBuildThisFileDirectory)..\..\Crashpad_Windows_x64_v0.3.0`，可用 `-p:CrashpadRoot=<path>` 覆盖；链接 `bin\client.lib`，构建后事件把 `crashpad_handler.exe` 复制到输出目录。
+`ExceptionLog::Install()` 安装应用的 C++ 和原生未处理异常处理器，WinUI 的 XAML 未处理异常也复用同一写入入口。异常以 UTF-8 文本直接追加到当天的 `diagnostic-YYYY-MM-DD.log`。记录包含本地时间、类型、代码、线程 ID 和可用的消息，随后退出进程。
 
 ## AppTheme.h（主题与标题栏）
 
@@ -414,7 +407,7 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `ReloadFromFile()` | 无 | `void` | 从 `blocklog.txt` 逐行解析并按「动作\|原因\|进程\|标题」聚合为 `LogGroup`；把 `m_lastFileSize` 对齐到已消费字节（空文件归零，避免清空/轮转后增量失配） |
+| `ReloadFromFile()` | 无 | `void` | 从当天的拦截日志逐行解析并按「动作\|原因\|进程\|标题」聚合为 `LogGroup`；把 `m_lastFileSize` 对齐到已消费字节（空文件归零，避免清空/轮转后增量失配） |
 | `ApplyFilter()` | 无 | `void` | 按当前结果标签+依据标签+搜索词过滤分组，重建卡片列表 |
 | `Load(force)` | `bool`（默认 `false`） | `void` | 先 `FlushLog`；`force` 为真或文件写入时间变化时重载并应用过滤。清空/轮转/标注/刷新等主动场景传 `true`，不靠改 `m_lastWrite` 触发重载 |
 | `Filter_Changed(sender, args)` | 下拉 | `void` | 切换结果/依据筛选→ApplyFilter |

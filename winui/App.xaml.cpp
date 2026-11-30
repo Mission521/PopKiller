@@ -5,7 +5,8 @@
 #include "PopupBlocker.h"
 #include "AutoStart.h"
 #include "AppTheme.h"
-#include "CrashpadReport.h"
+#include "ExceptionLog.h"
+#include <chrono>
 #include <winrt/Microsoft.Windows.AppLifecycle.h>
 #include <winrt/Microsoft.Windows.AppNotifications.h>
 #include <shellapi.h>
@@ -150,19 +151,21 @@ namespace winrt::winui::implementation
 {
     App::App()
     {
-        CrashpadReport::Init();
+        ExceptionLog::Install();
 
         DarkMode::Init();
 
         UnhandledException([](IInspectable const&, UnhandledExceptionEventArgs const& e)
             {
-                auto message = e.Message();
-#if defined _DEBUG && !defined DISABLE_XAML_GENERATED_BREAK_ON_UNHANDLED_EXCEPTION
-                if (IsDebuggerPresent()) __debugbreak();
-#endif
-                e.Handled(true);   // 阻止 XAML 再次抛出/递归
-                // 记录转储与日志后结束进程：不再停留在未响应状态
-                CrashpadReport::ReportFatal(message.empty() ? L"XAML 未处理异常" : std::wstring(message));
+                DWORD code{};
+                try
+                {
+                    code = static_cast<DWORD>(e.Exception().value);
+                    auto message = e.Message();
+                    e.Handled(true);
+                    ExceptionLog::Fatal(L"XAML", code, { message.c_str(), message.size() });
+                }
+                catch (...) { ExceptionLog::Fatal(L"XAML", code); }
             });
     }
 
@@ -209,6 +212,12 @@ namespace winrt::winui::implementation
             Exit();
             return;
         }
+
+        DailyLogs::Maintain(true);
+        m_logMaintenance = DispatcherTimer();
+        m_logMaintenance.Interval(std::chrono::minutes(1));
+        m_logMaintenance.Tick([](auto const&, auto const&) { DailyLogs::Maintain(); });
+        m_logMaintenance.Start();
 
         AutoStart::SyncPath();
 

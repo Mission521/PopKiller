@@ -1,0 +1,17 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup>
+    <PopKillerVersion Condition="'$(PopKillerVersion)' == ''">$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\VERSION').Trim())</PopKillerVersion>
+    <PopKillerVersionScript>$(MSBuildThisFileDirectory)GenerateVersion.ps1</PopKillerVersionScript>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(IntDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <Target Name="GeneratePopKillerVersion" BeforeTargets="PrepareForBuild">
+    <Exec Command="pwsh -NoProfile -ExecutionPolicy Bypass -File &quot;$(PopKillerVersionScript)&quot; -OutputDir &quot;$(IntDir).&quot; -Version &quot;$(PopKillerVersion)&quot;" />
+  </Target>
+</Project>

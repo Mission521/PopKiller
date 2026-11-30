@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include <windows.h>
+#include "Win32Support.h"
 #include <string>
 #include <mutex>
 #include <unordered_map>

@@ -14,19 +14,26 @@
 #include <unordered_map>
 #include <memory>
 #include <utility>
+#ifdef POPKILLER_WIN7
+#include "EmbeddedHeuristicML.h"
+#else
 #include "HeuristicML.h"
+#endif
 #include "AppSettings.h"
 #include "HeuristicScorer.h"
 #include "RuleTypes.h"
 #include "RuleStorage.h"
+#include "DailyLogs.h"
 #include "WindowText.h"
 #include <shellapi.h>
 #pragma comment(lib, "shell32.lib")
+#ifndef POPKILLER_WIN7
 #include <winrt/Windows.Web.Http.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Security.Cryptography.h>
 #include <winrt/Windows.Security.Cryptography.Core.h>
 #include <winrt/Windows.Storage.Streams.h>
+#endif
 #include <cstdio>
 #include <cwchar>
 #include <ctime>
@@ -185,10 +192,10 @@ namespace PopupBlocker
 
     inline std::atomic<bool> Running{ false };
     inline std::function<void()> EnabledChangedCallback;
-    inline bool ForceBlock = false;
-    inline bool GameMode = false;   // 游戏模式：全屏游戏时拦截焦点窃取
+    inline std::atomic<bool> ForceBlock{ false };
+    inline std::atomic<bool> GameMode{ false };   // 游戏模式：全屏游戏时拦截焦点窃取
     inline std::wstring SelfExeName;
-    inline bool ToastNotify = true;
+    inline std::atomic<bool> ToastNotify{ true };
 
     inline constexpr int kMLArbitrationLow = 35;
     inline constexpr int kMLArbitrationHigh = 95;
@@ -199,10 +206,10 @@ namespace PopupBlocker
     inline std::atomic<long long> PauseDeadlineMs{ 0 };
     inline std::atomic<int> PauseGen{ 0 };
 
-    inline int HeuristicMode = 0;
-    inline int HeuristicThreshold = kHeuristicThresholdDefault;
-    inline bool VerboseLog = false;
-    inline bool MLHeuristic = false;
+    inline std::atomic<int> HeuristicMode{ 0 };
+    inline std::atomic<int> HeuristicThreshold{ kHeuristicThresholdDefault };
+    inline std::atomic<bool> VerboseLog{ false };
+    inline std::atomic<bool> MLHeuristic{ false };
     inline std::atomic<bool> LogContent{ false };   // 把弹窗正文写进日志（默认关，读取带超时）
 
     inline std::function<void(std::wstring const& exeName, std::wstring const& windowTitle, int matchResult)> BlockOccurredCallback;
@@ -221,18 +228,16 @@ namespace PopupBlocker
         return FullscreenGame.load();
     }
 
-    inline std::wstring LogPath()
+    inline std::wstring LogPath(DailyLogs::Day day = DailyLogs::Today())
     {
-        std::wstring p = GetSelfPath();
-        auto pos = p.find_last_of(L"\\/");
-        p = p.substr(0, pos + 1) + L"blocklog.txt";
-        return p;
+        return DailyLogs::Path(day, false);
     }
 
     // 日志内存缓冲：按行累积，达阈值或显式 Flush 才落盘，减少高频拦截时的磁盘抖动。
     // 落盘由独立写线程完成，钩子线程只入缓冲并唤醒，避免前台被磁盘 IO 阻塞。
     inline std::mutex LogMutex;
     inline std::string LogBuffer;
+    inline DailyLogs::Day LogBufferDay{}; // 由 LogMutex 保护。
     inline constexpr size_t kLogFlushBytes = 64 * 1024;      // 64KB
     inline constexpr size_t kLogBufferMax  = 8 * 1024 * 1024; // 8MB：写线程卡住时丢弃，防 OOM
 
@@ -243,16 +248,18 @@ namespace PopupBlocker
     inline bool LogWriting = false;          // 仅在 LogMutex 内访问
     inline std::atomic<bool> LogWriterRunning{ false };
 
-    // 落盘：大小上限/BOM/写入；不对 LogBuffer 加锁，仅由写线程或写线程未运行时的内联回退调用，
-    // 保证同一时刻只有一处做 IO。
-    inline void WriteLogBytes(std::string const& bytes)
+    // 拿文件锁后再次检查日期，以免在维护线程清理后重建昨天的日志。
+    inline void WriteLogBytes(DailyLogs::Day day, std::string const& bytes)
     {
         if (bytes.empty()) return;
-        std::wstring p = LogPath();
+        std::lock_guard files(DailyLogs::FileMutex);
+        if (day != DailyLogs::Today() || !DailyLogs::EnsureDirectory(DailyLogs::Directory())) return;
+        std::wstring p = LogPath(day);
         constexpr long long Limit = kLogMaxBytes;
 
         WIN32_FILE_ATTRIBUTE_DATA fad{};
         bool exists = (::GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad) != FALSE);
+        if (exists && !DailyLogs::IsRegularFile(fad.dwFileAttributes)) return;
         long long size = exists
             ? ((static_cast<long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow) : 0;
         bool fresh = !exists || size == 0 || size > Limit;   // 新文件/空文件/超过上限 → 截断重写并写 BOM
@@ -260,7 +267,7 @@ namespace PopupBlocker
         FILE* f{};
         if (_wfopen_s(&f, p.c_str(), fresh ? L"wb" : L"ab") == 0 && f)
         {
-            if (fresh) ::fwrite("\xEF\xBB\xBF", 1, kUtf8BomLen, f);
+            if (fresh) ::fwrite(DailyLogs::Utf8Bom, 1, kUtf8BomLen, f);
             ::fwrite(bytes.data(), 1, bytes.size(), f);
             ::fclose(f);
         }
@@ -273,15 +280,17 @@ namespace PopupBlocker
         for (;;)
         {
             std::string out;
+            DailyLogs::Day day{};
             {
                 std::unique_lock<std::mutex> lk(LogMutex);
                 LogCv.wait(lk, [] { return LogQuit || LogFlushRequested || LogBuffer.size() >= kLogFlushBytes; });
                 if (LogBuffer.empty() && LogQuit) return;
                 out.swap(LogBuffer);
+                day = LogBufferDay;
                 LogFlushRequested = false;
                 LogWriting = true;
             }
-            if (!out.empty()) WriteLogBytes(out);
+            WriteLogBytes(day, out);
             {
                 std::lock_guard<std::mutex> lk(LogMutex);
                 LogWriting = false;
@@ -313,7 +322,7 @@ namespace PopupBlocker
         if (!LogWriterRunning)
         {
             std::lock_guard<std::mutex> lk(LogMutex);
-            if (!LogBuffer.empty()) { std::string out; out.swap(LogBuffer); WriteLogBytes(out); }
+            if (!LogBuffer.empty()) { std::string out; out.swap(LogBuffer); WriteLogBytes(LogBufferDay, out); }
             return;
         }
         { std::lock_guard<std::mutex> lk(LogMutex); LogFlushRequested = true; }
@@ -330,17 +339,20 @@ namespace PopupBlocker
         LogCv.notify_all();
     }
 
-    // 清空日志：丢弃缓冲并截断文件（避免清空后旧缓冲又被写回）
-    inline void ClearLog()
+    // 在途写入结束后，在日志锁内丢弃缓冲并清空当天文件。
+    inline void ClearLog(DailyLogs::Day day = DailyLogs::Today())
     {
-        {
-            std::unique_lock<std::mutex> lk(LogMutex);
-            LogBuffer.clear();
-            // 写线程若正在写旧内容，先等它写完，否则截断后旧内容会被重新追加回来。
-            LogCv.wait(lk, [] { return !LogWriting; });
-        }
+        std::unique_lock<std::mutex> lk(LogMutex);
+        LogCv.wait(lk, [] { return !LogWriting; });
+        std::lock_guard files(DailyLogs::FileMutex);
+        if (day != DailyLogs::Today()) return;
+        if (LogBufferDay == day) LogBuffer.clear();
+        if (!DailyLogs::EnsureDirectory(DailyLogs::Directory())) return;
+
+        auto path = LogPath(day);
+        if (!DailyLogs::IsRegularFile(::GetFileAttributesW(path.c_str()))) return;
         FILE* f{};
-        if (_wfopen_s(&f, LogPath().c_str(), L"wb") == 0 && f) ::fclose(f);
+        if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) ::fclose(f);
     }
 
     inline bool WildcardMatch(const wchar_t* str, const wchar_t* pat) {
@@ -385,18 +397,41 @@ namespace PopupBlocker
 
     // 唯一允许改 Rules / CommunityRemoved 的入口：持锁内读-改-写 + 重建索引 + 落盘，
     // 保证 Rules 与 RulesIndexView 原子一致，避免各处锁外「读-改-写」互相覆盖。
-    inline void MutateRules(std::function<void(std::vector<Rule>&, std::vector<std::wstring>&)> mutate)
+    inline bool MutateRules(std::function<void(std::vector<Rule>&, std::vector<std::wstring>&)> mutate)
     {
         std::lock_guard<std::mutex> lock(RulesMutex);
-        mutate(Rules, CommunityRemoved);
-        auto idx = BuildRuleIndex(Rules);
-        SaveRulesJson(Rules, CommunityRemoved);
-        RulesIndexView = idx;
+        auto rules = Rules;
+        auto removed = CommunityRemoved;
+        mutate(rules, removed);
+        auto index = BuildRuleIndex(rules);
+        if (!SaveRulesJson(rules, removed)) return false;
+        Rules = std::move(rules);
+        CommunityRemoved = std::move(removed);
+        RulesIndexView = std::move(index);
+        return true;
     }
 
     inline void SaveRules(std::vector<Rule> const& newRules)
     {
         MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) { rules = newRules; });
+    }
+
+    inline bool ImportLocalRules(std::vector<Rule> const& incoming, size_t& added)
+    {
+        size_t count = 0;
+        if (!MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
+            for (auto rule : incoming)
+            {
+                auto key = RuleKey(rule);
+                if (std::any_of(rules.begin(), rules.end(),
+                    [&](auto const& existing) { return RuleKey(existing) == key; })) continue;
+                rule.fromCommunity = false;
+                rules.push_back(std::move(rule));
+                ++count;
+            }
+        })) return false;
+        added = count;
+        return true;
     }
 
     inline bool AddWhitelistExe(std::wstring const& exe)
@@ -411,15 +446,15 @@ namespace PopupBlocker
 
         std::wstring k = RuleKey(r);
         bool added = false;
-        MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
+        bool saved = MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
             bool exists = std::any_of(rules.begin(), rules.end(),
                 [&](Rule const& e) { return RuleKey(e) == k; });
             if (!exists) { rules.push_back(r); added = true; }
         });
-        return added;
+        return saved && added;
     }
 
-    inline void SyncFromSettings()
+    inline void ReadPreferences()
     {
         ForceBlock = AppSettings::ReadInt(L"Blocker", L"ForceBlock", 0) == 1;
         HeuristicMode = AppSettings::ReadInt(L"Blocker", L"HeuristicMode", 0);
@@ -429,7 +464,12 @@ namespace PopupBlocker
         ToastNotify = AppSettings::ReadInt(L"Blocker", L"ToastNotify", 1) == 1;
         LogContent = AppSettings::ReadInt(L"Blocker", L"LogContent", 0) == 1;
         GameMode = AppSettings::ReadInt(L"Blocker", L"GameMode", 0) == 1;
+    }
 
+    inline void SyncFromSettings()
+    {
+        ReadPreferences();
+        std::lock_guard<std::mutex> lock(RulesMutex);
         EnsureDefaultRules();
         std::vector<Rule> rules;
         std::vector<std::wstring> removed;
@@ -437,20 +477,11 @@ namespace PopupBlocker
         // 否则一次读取失败就会把本地规则连同已合并的社区规则一起清掉。
         if (LoadRulesJson(rules, removed))
         {
-            MutateRules([&](std::vector<Rule>& curRules, std::vector<std::wstring>& curRemoved) {
-                curRules = std::move(rules);
-                curRemoved = std::move(removed);
-            });
+            auto index = BuildRuleIndex(rules);
+            Rules = std::move(rules);
+            CommunityRemoved = std::move(removed);
+            RulesIndexView = std::move(index);
         }
-    }
-
-    inline std::wstring Sha256Hex(winrt::Windows::Storage::Streams::IBuffer const& buf)
-    {
-        using namespace winrt::Windows::Security::Cryptography;
-        using namespace winrt::Windows::Security::Cryptography::Core;
-        auto provider = HashAlgorithmProvider::OpenAlgorithm(HashAlgorithmNames::Sha256());
-        auto hashed = provider.HashData(buf);
-        return Lower(std::wstring(CryptographicBuffer::EncodeToHexString(hashed)));
     }
 
     inline std::wstring ParseExpectedSha(std::string const& text)
@@ -494,6 +525,52 @@ namespace PopupBlocker
         return L"社区规则已启用（" + std::to_wstring(mins / 60) + L" 小时前检查过更新）";
     }
 
+    inline constexpr wchar_t kCommunityHost[] = L"raw.githubusercontent.com";
+    inline constexpr wchar_t kCommunityPath[] = L"/lmg325586/PopKiller/master/";
+
+    // 网络层校验原始响应的 SHA-256 后，统一在锁内合并规则和墓碑。
+    inline bool MergeCommunityRules(std::string const& body, std::wstring& message)
+    {
+        std::vector<Rule> fetched;
+        if (!ParseRulesFromJsonString(body, fetched)) {
+            message = L"JSON 解析失败";
+            return false;
+        }
+
+        size_t added = 0;
+        if (AppSettings::ReadInt(L"Blocker", L"CommunityRulesEnabled", 1) == 1) {
+            bool saved = MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>& removed) {
+                for (auto& rule : fetched) {
+                    std::wstring key = RuleKey(rule);
+                    if (std::find(removed.begin(), removed.end(), key) != removed.end()) continue;
+                    if (std::any_of(rules.begin(), rules.end(),
+                        [&](Rule const& existing) { return RuleKey(existing) == key; })) continue;
+
+                    rule.fromCommunity = true;
+                    rules.push_back(std::move(rule));
+                    ++added;
+                }
+            });
+            if (!saved) {
+                message = L"无法保存 rules.json";
+                return false;
+            }
+        }
+        AppSettings::WriteInt(L"Blocker", L"CommunityRulesFetchedAt", static_cast<int>(WallClockMinutes()));
+        message = std::to_wstring(added);
+        return true;
+    }
+
+#ifndef POPKILLER_WIN7
+    inline std::wstring Sha256Hex(winrt::Windows::Storage::Streams::IBuffer const& buf)
+    {
+        using namespace winrt::Windows::Security::Cryptography;
+        using namespace winrt::Windows::Security::Cryptography::Core;
+        auto provider = HashAlgorithmProvider::OpenAlgorithm(HashAlgorithmNames::Sha256());
+        auto hashed = provider.HashData(buf);
+        return Lower(std::wstring(CryptographicBuffer::EncodeToHexString(hashed)));
+    }
+
     inline winrt::Windows::Foundation::IAsyncAction FetchCommunityRulesAsync()
     {
         using namespace winrt::Windows::Web::Http;
@@ -505,7 +582,7 @@ namespace PopupBlocker
         bool verified = false;
         try {
             HttpClient client;
-            std::wstring base = L"https://raw.githubusercontent.com/lmg325586/PopKiller/master/";
+            std::wstring base = std::wstring(L"https://") + kCommunityHost + kCommunityPath;
             std::wstring tick = L"?t=" + std::to_wstring(::GetTickCount64());
 
             HttpResponseMessage shaResp = co_await client.GetAsync(
@@ -528,43 +605,11 @@ namespace PopupBlocker
             }
             else msg = L"校验文件 HTTP " + std::to_wstring(static_cast<int>(shaResp.StatusCode()));
 
-            if (verified) {
-                std::vector<Rule> fetched;
-                if (ParseRulesFromJsonString(body, fetched)) {
-                    for (auto& r : fetched) r.fromCommunity = true;
-
-                    if (AppSettings::ReadInt(L"Blocker", L"CommunityRulesEnabled", 1) != 1) {
-                        // 拉取期间开关被关闭：视为关闭，不合并
-                        ok = true;
-                        msg = L"0";
-                    }
-                    else {
-                        size_t added = 0;
-                        MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>& removed) {
-                            for (auto const& cr : fetched) {
-                                std::wstring k = RuleKey(cr);
-                                bool gone = std::find(removed.begin(), removed.end(), k) != removed.end();
-                                bool exists = std::any_of(rules.begin(), rules.end(),
-                                    [&](Rule const& r) { return RuleKey(r) == k; });
-                                if (!gone && !exists) { rules.push_back(cr); ++added; }
-                            }
-                        });
-                        ok = true;
-                        msg = std::to_wstring(added);
-                    }
-                }
-                else {
-                    msg = L"JSON 解析失败";
-                }
-            }
+            if (verified) ok = MergeCommunityRules(body, msg);
         }
         catch (...) {
             msg = L"网络错误";
         }
-
-        // 只在成功时记录时间戳（失败由页面上的「重试」按钮立即重试）
-        if (ok)
-            AppSettings::WriteInt(L"Blocker", L"CommunityRulesFetchedAt", static_cast<int>(WallClockMinutes()));
 
         if (ShuttingDown.load()) co_return;
 
@@ -706,6 +751,8 @@ namespace PopupBlocker
         if (ShuttingDown.load()) co_return;
         SafeInvoke(ModelUpdateApplyCallback, ok, msg);
     }
+
+#endif
 
     inline void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD);
 
@@ -865,16 +912,24 @@ namespace PopupBlocker
                     st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
                 std::wstring full = ts + s;
 
-                int need = ::WideCharToMultiByte(CP_UTF8, 0, full.c_str(), -1, nullptr, 0, nullptr, nullptr);
+                int chars = static_cast<int>(full.size());
+                int need = ::WideCharToMultiByte(CP_UTF8, 0, full.data(), chars, nullptr, 0, nullptr, nullptr);
                 if (need <= 0) return;
 
                 std::lock_guard<std::mutex> lock(LogMutex);
-                size_t add = static_cast<size_t>(need) - 1 + 2;   // 内容 + CRLF
+                auto day = DailyLogs::DateKey(st);
+                if (day != DailyLogs::Today()) return;
+                if (LogBufferDay != day)
+                {
+                    LogBuffer.clear();
+                    LogBufferDay = day;
+                }
+                size_t add = static_cast<size_t>(need) + 2;   // 内容 + CRLF
                 if (LogBuffer.size() + add > kLogBufferMax)       // 写线程卡住/资源紧张：丢弃本条，绝不 OOM
                     return;
                 size_t old = LogBuffer.size();
-                LogBuffer.resize(old + static_cast<size_t>(need) - 1);
-                ::WideCharToMultiByte(CP_UTF8, 0, full.c_str(), -1, LogBuffer.data() + old, need, nullptr, nullptr);
+                LogBuffer.resize(old + static_cast<size_t>(need));
+                ::WideCharToMultiByte(CP_UTF8, 0, full.data(), chars, LogBuffer.data() + old, need, nullptr, nullptr);
                 LogBuffer += "\r\n";
                 if (LogBuffer.size() >= kLogFlushBytes)
                 {
@@ -887,7 +942,7 @@ namespace PopupBlocker
                     {
                         // 写线程未运行（引擎未 Start）：内联落盘，保证不丢日志。
                         std::string out; out.swap(LogBuffer);
-                        WriteLogBytes(out);
+                        WriteLogBytes(LogBufferDay, out);
                     }
                 }
             }
@@ -953,6 +1008,7 @@ namespace PopupBlocker
         inline EventVerdict EvaluateWindow(HWND hwnd, DWORD idEventTime, DWORD prevForegroundPid)
         {
             EventVerdict v;
+            int heuristicMode = HeuristicMode.load();
             bool isPopup = LooksLikePopup(hwnd);
             v.matchResult = Match(hwnd);
 
@@ -964,7 +1020,7 @@ namespace PopupBlocker
                 v.reason = L"blacklist";
                 if (ForceBlock || isPopup) { v.shouldBlock = true; v.action = L"block"; }
             }
-            else if (HeuristicMode > 0) {
+            else if (heuristicMode > 0) {
 
                 HeuristicScorer::Features f = HeuristicScorer::ExtractFeatures(hwnd, idEventTime, prevForegroundPid);
                 int score = HeuristicScorer::ScoreWindow(f, v.detail);
@@ -972,7 +1028,8 @@ namespace PopupBlocker
                 v.detail += L" raw=" + HeuristicScorer::BuildRawBits(f);
 
                 bool mlYes = false;
-                if (MLHeuristic) {
+                bool useML = MLHeuristic.load();
+                if (useML) {
                     if (score >= kMLArbitrationLow && score <= kMLArbitrationHigh) {
                         mlYes = HeuristicML::GetInstance().Predict(hwnd, idEventTime, prevForegroundPid);
                         v.detail += mlYes ? L" ml=Y" : L" ml=N";
@@ -982,11 +1039,11 @@ namespace PopupBlocker
                     }
                 }
                 v.reason = L"heuristic(" + std::to_wstring(score) + L")";
-                if (HeuristicMode == 2) {
+                if (heuristicMode == 2) {
                     bool block;
                     if (score > kMLArbitrationHigh) block = true;
                     else if (score < kMLArbitrationLow) block = false;
-                    else block = MLHeuristic ? mlYes : (score >= HeuristicThreshold);
+                    else block = useML ? mlYes : (score >= HeuristicThreshold);
                     if (block) { v.shouldBlock = true; v.action = L"block"; }
                 }
             }
@@ -1116,7 +1173,11 @@ namespace PopupBlocker
         {
             QUERY_USER_NOTIFICATION_STATE q{};
             bool fs = SUCCEEDED(::SHQueryUserNotificationState(&q))
-                && (q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_BUSY || q == QUNS_APP)
+                && (q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_BUSY
+#ifndef POPKILLER_WIN7
+                    || q == QUNS_APP
+#endif
+                   )
                 && ForegroundCoversMonitor();
             FullscreenGame.store(fs);
 

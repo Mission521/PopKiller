@@ -10,8 +10,12 @@
         </Grid.RowDefinitions>
 
         <Grid x:Name="AppTitleBar">
-            <TextBlock Text="PopKiller" VerticalAlignment="Center" Margin="16,0,0,0" FontSize="14"
-                       Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="16,0,0,0"
+                        HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False">
+                <Image Width="16" Height="16" Source="ms-appx:///Assets/app.png"/>
+                <TextBlock Text="PopKiller" VerticalAlignment="Center" FontSize="14"
+                           Foreground="{ThemeResource TextFillColorPrimaryBrush}"/>
+            </StackPanel>
         </Grid>
 
         <NavigationView x:Name="NavView" Grid.Row="1"

@@ -2,40 +2,57 @@
 
 生成 PopKiller 的安装包。**当前使用 Inno Setup**（`PopKiller.iss` + `New-Setup.ps1`）；旧的 WiX MSI 脚本仍保留在目录里，但不再用于发布。
 
-## 前置
+## Windows 本地一键构建
 
-1. 已构建 Release|x64（存在 `x64\Release\winui\winui.exe`）。
-2. 安装 **Inno Setup 6.5+ 或 7.x**（https://jrsoftware.org/isdl.php）。简体中文语言文件已随仓库提供：`installer/lang/ChineseSimplified.isl`。
-   - `ISCC.exe` 默认查找顺序：`Program Files*\Inno Setup*`（取版本号最高者）、`%LOCALAPPDATA%\Programs\Inno Setup*`；也可用 `-Iscc` 显式指定。
+构建机需要 PowerShell 7、Visual Studio 或 Build Tools（MSBuild 17.12 及以上、v143 C++ x64 工具集、Windows 10/11 SDK）、Python 3.12 及以上和 Inno Setup 6.5 及以上。
 
-## 使用
-
+```powershell
+pwsh -File scripts\Build.ps1
+pwsh -File scripts\Build.ps1 -Version 0.11.1 -OutputDir 'D:\Build Output'
 ```
-# 默认：从 x64\Release\winui 生成 dist\PopKiller-Beta<Version>-x64-setup.exe
+
+使用脚本的完整路径即可从其他目录运行。可用 `-MSBuild`、`-PythonExe` 或 `-Iscc` 指定工具路径。默认版本取自 `VERSION`，统一安装包输出到 `dist\PopKiller-Beta<版本>-x64-setup.exe`。
+
+脚本将 WinUI NuGet 依赖还原到 `packages\`，为 Win7 模型生成准备独立的 Python 环境，并编译两个 Release x64 项目。WinUI 通知资源 DLL 优先取自本机 Windows App SDK 2.4.0。缺少匹配文件时，首次构建会下载微软的重分发包（约 512 MB），此后复用提取的资源。
+
+## GitHub Actions
+
+推送到 `master` 会触发构建。也可在 **Actions → Build Windows installer → Run workflow** 中指定版本手动构建。成功后在运行详情的 **Artifacts** 下载 `PopKiller-x64-setup`。
+
+## 使用已有构建打包
+
+```powershell
 pwsh -File installer\New-Setup.ps1
-
-# 指定版本与输出名
-pwsh -File installer\New-Setup.ps1 -Version 0.10.5 -SetupName PopKiller-Beta0.10.5-x64-setup
 ```
 
-参数：`-AppOutput` `-OutputDir` `-Version`（默认 `0.10.5`）`-SetupName` `-Iscc`。
-
-脚本会把构建输出复制到临时舞台，排除 `pdb/lib/exp` 与运行期文件（`rules.json`、`winui.ini`、`blocklog.txt`、`labels.json`、`*.log` 等），补入 VC++ 运行时（app-local），再调用 `ISCC` 编译；不修改 `x64\Release\winui` 本身。
+默认读取 `x64\Release\winui\winui.exe` 和 `x64\Release\win7\winui.exe`。可用 `-AppOutput`、`-Win7AppOutput`、`-OutputDir`、`-Version`、`-SetupName` 和 `-Iscc` 覆盖默认值。打包脚本过滤运行期和调试文件，补入 WinUI 运行时文件及默认模型，并在新包编译成功后替换输出目录里的同名安装包。
 
 ## 生成的安装包特性
 
 - **机器级安装**（`PrivilegesRequired=admin`，需 UAC 提权）；默认目录 `C:\PopKiller`（可改）。
+- **按系统安装**。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 版。其他旧版系统和 32 位 Windows 会在复制文件前退出。
 - **简体中文界面**（`installer/lang/ChineseSimplified.isl`）。
 - **附加任务**：创建桌面快捷方式（默认勾选）、开机自动启动（默认不勾选，写 `HKCU\…\Run\PopKiller`）。
 - 开始菜单快捷方式固定创建。
 - 安装目录授予 `Users` 修改权限（程序需要写 `rules.json` / 日志 / 模型）。
-- 随包携带 **VC++ 运行时**（app-local）。
-- **升级**：同 `AppId` 直接覆盖安装；安装过程**不删除**既有文件，`rules.json` / `winui.ini` / `labels.json` / `StaticML\` 原样保留（无需备份-恢复）；`UsePreviousAppDir` / `UsePreviousTasks` 会记住上次的目录与任务勾选。
+- WinUI 版随包携带 **VC++ 运行时**（app-local），Win7 版使用静态链接。
+- **升级**。同 `AppId` 直接覆盖安装，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。
 - **降级保护**：`[Code] InitializeSetup` 读取卸载项 `PopKiller_is1` 的 `DisplayVersion`，比当前包新时提示并中止。
 - **旧 MSI 检测**：发现 `HKLM\Software\PopKiller` 标记（MSI 安装遗留）时提示先卸载旧 MSI。
 - **卸载清理**：
-  - `[UninstallDelete]` 删除运行期文件（`rules.json`(+`.bak`)、`winui.ini`、`blocklog.txt`、`labels.json`、`crash.log`、`autostart_debug.log`、`notifydiag.txt`、`*.log`、`*.dmp`、`StaticML\`）；
+  - `[UninstallDelete]` 删除程序的规则、设置、标注、模型和文本日志，包括 `logs\` 下的拦截日志和异常日志；
   - `CurUninstallStepChanged` 删除 `HKCU`/`HKLM` 的 `…\Run\PopKiller` 值、遗留启动文件夹快捷方式（`PopKiller.lnk`），并随 `Software\PopKiller` 键一起清理。
+
+## 发布前验证
+
+在 Developer PowerShell 中可重跑双模型的标签对照：
+
+```powershell
+python -m pip install onnx onnxruntime==1.29.0
+python win7\TestModels.py
+```
+
+用同一份安装 EXE 在干净的 Windows 7 SP1 x64、Windows 10 1809 x64 和 Windows 11 x64 上验证安装、离线启动、标题栏及任务栏图标、开机自启、覆盖升级保留数据和卸载。用无 SP1 的 Win7、32 位系统和 Windows 8.1 验证安装被拒绝。Win7 另验证组合规则、白名单优先级、窗口拾取、启发式、游戏模式、托盘气泡和日志，以及 HTTPS 成功、离线和校验失败时的社区规则行为。
 
 ## 从 MSI 迁移到 Inno Setup
 

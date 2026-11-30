@@ -23,6 +23,8 @@ namespace winrt::winui::implementation
         inline static Microsoft::UI::Xaml::Window window{ nullptr };
 
     private:
+        Microsoft::UI::Xaml::DispatcherTimer m_logMaintenance{ nullptr };
+
         // 统一处理通知激活：解析 action/exe 并导航/加白
         void HandleNotification(
             winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs const& args);

@@ -9,6 +9,7 @@
 #include "BlockLogPage.xaml.h"
 #include "PopupBlocker.h"
 #include "TrayIcon.h"
+#include "AppResources.h"
 #include <commctrl.h>
 #pragma comment(lib, "comctl32.lib")
 #include <microsoft.ui.xaml.window.h>
@@ -192,6 +193,16 @@ namespace winrt::winui::implementation
             HWND hwnd{};
             if (SUCCEEDED(native->get_WindowHandle(&hwnd)) && hwnd)
             {
+                auto instance = ::GetModuleHandleW(nullptr);
+                for (auto size : { ICON_BIG, ICON_SMALL })
+                {
+                    int width = ::GetSystemMetrics(size == ICON_BIG ? SM_CXICON : SM_CXSMICON);
+                    int height = ::GetSystemMetrics(size == ICON_BIG ? SM_CYICON : SM_CYSMICON);
+                    auto icon = ::LoadImageW(instance, MAKEINTRESOURCEW(IDI_POPKILLER),
+                        IMAGE_ICON, width, height, LR_SHARED);
+                    if (icon) ::SendMessageW(hwnd, WM_SETICON, size, reinterpret_cast<LPARAM>(icon));
+                }
+
                 UINT dpi = ::GetDpiForWindow(hwnd);
                 this->AppWindow().Resize({
                     ::MulDiv(kInitWinW, dpi, 96),

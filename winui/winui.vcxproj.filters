@@ -22,6 +22,8 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="pch.h" />
+    <ClInclude Include="AppResources.h" />
+    <ClInclude Include="Win32Support.h" />
     <ClInclude Include="AppTheme.h" />
     <ClInclude Include="AppSettings.h" />
     <ClInclude Include="PopupBlocker.h" />
@@ -31,10 +33,12 @@
     <ClInclude Include="RuleTypes.h" />
     <ClInclude Include="RuleStorage.h" />
     <ClInclude Include="AutoStart.h" />
-    <ClInclude Include="CrashpadReport.h" />
+    <ClInclude Include="DailyLogs.h" />
+    <ClInclude Include="ExceptionLog.h" />
     <ClInclude Include="FilePicker.h" />
     <ClInclude Include="LabelStorage.h" />
     <ClInclude Include="HeuristicML.h" />
+    <ClInclude Include="HeuristicFeatures.h" />
   </ItemGroup>
   <ItemGroup>
     <Text Include="readme.txt" />
@@ -42,6 +46,7 @@
   <ItemGroup>
     <Manifest Include="app.manifest" />
     <ResourceCompile Include="winui.rc" />
+    <ResourceCompile Include="app.rc" />
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />

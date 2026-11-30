@@ -97,9 +97,6 @@
   <ImportGroup Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
-  <PropertyGroup Label="UserMacros">
-    <CrashpadRoot Condition="'$(CrashpadRoot)'==''">$(MSBuildThisFileDirectory)..\..\Crashpad_Windows_x64_v0.3.0</CrashpadRoot>
-  </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <PrecompiledHeader>Use</PrecompiledHeader>
@@ -110,16 +107,10 @@
       <LanguageStandard Condition="'$(VisualStudioVersion)' &lt; '18.0'">stdcpp17</LanguageStandard>
       <ControlFlowGuard>Guard</ControlFlowGuard>
       <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
-      <AdditionalIncludeDirectories>$(CrashpadRoot)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <AdditionalLibraryDirectories>$(CrashpadRoot)\bin;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>client.lib;winhttp.lib;dbghelp.lib;shlwapi.lib;version.lib;advapi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>advapi32.lib;user32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
-    <PostBuildEvent>
-      <Command>if exist "$(CrashpadRoot)\bin\crashpad_handler.exe" copy /Y "$(CrashpadRoot)\bin\crashpad_handler.exe" "$(OutDir)" &gt;nul</Command>
-      <Message>复制 crashpad_handler.exe</Message>
-    </PostBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
     <ClCompile>
@@ -160,16 +151,19 @@
     <ResourceCompile Include="app.rc" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AppResources.h" />
     <ClInclude Include="AppSettings.h" />
     <ClInclude Include="AppTheme.h" />
     <ClInclude Include="AutoStart.h" />
-    <ClInclude Include="CrashpadReport.h" />
+    <ClInclude Include="DailyLogs.h" />
+    <ClInclude Include="ExceptionLog.h" />
     <ClInclude Include="BlockLogPage.xaml.h">
       <DependentUpon>BlockLogPage.xaml</DependentUpon>
       <SubType>Code</SubType>
     </ClInclude>
     <ClInclude Include="FilePicker.h" />
     <ClInclude Include="HeuristicML.h" />
+    <ClInclude Include="HeuristicFeatures.h" />
     <ClInclude Include="HeuristicScorer.h" />
     <ClInclude Include="HomePage.xaml.h">
       <DependentUpon>HomePage.xaml</DependentUpon>
@@ -208,7 +202,8 @@
     </ClInclude>
     <ClInclude Include="TrayIcon.h" />
     <None Include="Assets\app.ico" />
-    <None Include="Assets\app.png" />
+    <Content Include="Assets\app.png" />
+    <ClInclude Include="Win32Support.h" />
     <ClInclude Include="WindowPicker.h" />
   </ItemGroup>
   <ItemGroup>
@@ -335,6 +330,7 @@
   <PropertyGroup Condition="'$(DisableHasPackageAndPublishMenuAddedByProject)'!='true' and '$(EnableMsixTooling)'=='true'">
     <HasPackageAndPublishMenu>true</HasPackageAndPublishMenu>
   </PropertyGroup>
+  <Import Project="..\scripts\Version.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
     <Import Project="..\packages\Microsoft.WindowsAppSDK.Base.2.0.4\build\native\Microsoft.WindowsAppSDK.Base.targets" Condition="Exists('..\packages\Microsoft.WindowsAppSDK.Base.2.0.4\build\native\Microsoft.WindowsAppSDK.Base.targets')" />
@@ -395,10 +391,10 @@
     <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.2.4.0\build\native\Microsoft.WindowsAppSDK.props')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.2.4.0\build\native\Microsoft.WindowsAppSDK.props'))" />
     <Error Condition="!Exists('..\packages\Microsoft.WindowsAppSDK.2.4.0\build\native\Microsoft.WindowsAppSDK.targets')" Text="$([System.String]::Format('$(ErrorText)', '..\packages\Microsoft.WindowsAppSDK.2.4.0\build\native\Microsoft.WindowsAppSDK.targets'))" />
   </Target>
-    <Target Name="GenerateVersionScript" BeforeTargets="PrepareForBuild">
-		<Exec Command="echo [Version] running GenerateVersion.ps1" />
-		<Exec Command="pwsh -NoProfile -ExecutionPolicy Bypass -File &quot;$(ProjectDir)..\scripts\GenerateVersion.ps1&quot;" />
-	</Target>
+  <Target Name="CopyTitleBarIcon" AfterTargets="CopyFilesToOutputDirectory">
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\Assets\app.png"
+          DestinationFolder="$(OutDir)Assets" SkipUnchangedFiles="true" />
+  </Target>
   <!--
     自包含 + unpackaged 下 AppNotificationManager.Register() 依赖
     Microsoft.WindowsAppRuntime.Insights.Resource.dll，而 WindowsAppSDK NuGet 包未随附该文件
@@ -408,7 +404,8 @@
   -->
   <Target Name="CopyAppNotificationInsightsResource" AfterTargets="Build" Condition="'$(Platform)'=='x64'">
     <PropertyGroup>
-      <_InsightsResource>$(ProgramW6432)\WindowsApps\Microsoft.WindowsAppRuntime.2_2.4.0.0_x64__8wekyb3d8bbwe\Microsoft.WindowsAppRuntime.Insights.Resource.dll</_InsightsResource>
+      <_InsightsResource>$(WinAppRuntimeInsightsDll)</_InsightsResource>
+      <_InsightsResource Condition="'$(_InsightsResource)' == ''">$(ProgramW6432)\WindowsApps\Microsoft.WindowsAppRuntime.2_2.4.0.0_x64__8wekyb3d8bbwe\Microsoft.WindowsAppRuntime.Insights.Resource.dll</_InsightsResource>
     </PropertyGroup>
     <Copy SourceFiles="$(_InsightsResource)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" Condition="Exists('$(_InsightsResource)')" />
     <Warning Text="未找到 $(_InsightsResource)；缺少它将导致 Toast 按钮激活不可用（WindowsAppSDK #6774）。请安装对应的 WinAppSDK Runtime 或更新本目标中的框架包版本路径。" Condition="!Exists('$(_InsightsResource)')" />

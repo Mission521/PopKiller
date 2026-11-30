@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include <windows.h>
+#include "Win32Support.h"
 #include <string>
 #include <vector>
 #include "RuleTypes.h"
@@ -32,14 +32,19 @@ namespace PopupBlocker
         return wstr;
     }
 
-    inline bool ReadFileToUtf8String(std::wstring const& p, std::string& out) {
-        HANDLE hf = ::CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    inline bool ReadFileToUtf8String(std::wstring const& p, std::string& out, DWORD share = FILE_SHARE_READ) {
+        HANDLE hf = ::CreateFileW(p.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
         if (hf == INVALID_HANDLE_VALUE) return false;
-        LARGE_INTEGER sz{}; ::GetFileSizeEx(hf, &sz);
+        LARGE_INTEGER sz{};
+        if (!::GetFileSizeEx(hf, &sz) || sz.QuadPart < 0 || sz.QuadPart > 0x7FFFFFFF) {
+            ::CloseHandle(hf);
+            return false;
+        }
         if (sz.QuadPart == 0) { ::CloseHandle(hf); out.clear(); return true; }
         std::vector<char> buffer(static_cast<size_t>(sz.QuadPart));
         DWORD rd{};
-        if (!::ReadFile(hf, buffer.data(), static_cast<DWORD>(buffer.size()), &rd, nullptr) || rd == 0) {
+        if (!::ReadFile(hf, buffer.data(), static_cast<DWORD>(buffer.size()), &rd, nullptr) || rd == 0 ||
+            (!(share & FILE_SHARE_WRITE) && rd != buffer.size())) {
             ::CloseHandle(hf); return false;
         }
         ::CloseHandle(hf);
@@ -57,10 +62,10 @@ namespace PopupBlocker
         HANDLE hf = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
         if (hf == INVALID_HANDLE_VALUE) return false;
         DWORD wr{};
-        bool ok = ::WriteFile(hf, text.data(), static_cast<DWORD>(text.size()), &wr, nullptr);
-        ::FlushFileBuffers(hf);
+        bool ok = ::WriteFile(hf, text.data(), static_cast<DWORD>(text.size()), &wr, nullptr) &&
+            wr == text.size() && ::FlushFileBuffers(hf);
         ::CloseHandle(hf);
-        if (!ok || wr != text.size()) { ::DeleteFileW(tmp.c_str()); return false; }
+        if (!ok) { ::DeleteFileW(tmp.c_str()); return false; }
         if (!::MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
             ::DeleteFileW(tmp.c_str());
             return false;

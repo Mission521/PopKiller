@@ -1,11 +1,10 @@
 #include <windows.h>
 
-// Version resource template. FILEVERSION / PRODUCTVERSION and
-// FileVersion / ProductVersion values are rewritten before build by
-// scripts/GenerateVersion.ps1 (this file is marked git skip-worktree).
+#include "PopKillerVersionInfo.h"
+
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,0,0,0
- PRODUCTVERSION 0,0,0,0
+ FILEVERSION POPKILLER_VERSION_NUMBER
+ PRODUCTVERSION POPKILLER_VERSION_NUMBER
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -18,12 +17,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "PopKiller"
             VALUE "FileDescription", "PopKiller - popup blocker"
-            VALUE "FileVersion", "0.0.0.0"
+            VALUE "FileVersion", POPKILLER_VERSION_TEXT
             VALUE "InternalName", "winui"
             VALUE "LegalCopyright", "MIT License"
             VALUE "OriginalFilename", "winui.exe"
             VALUE "ProductName", "PopKiller"
-            VALUE "ProductVersion", "0.0.0.0"
+            VALUE "ProductVersion", POPKILLER_VERSION_TEXT
         END
     END
     BLOCK "VarFileInfo"

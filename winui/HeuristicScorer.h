@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include <windows.h>
+#include "Win32Support.h"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -475,7 +475,7 @@ namespace HeuristicScorer
         f.captionSysmenu = ((st & WS_CAPTION) && (st & WS_SYSMENU)) ? 1.f : 0.f;
 
         RECT rc{}; ::GetWindowRect(hwnd, &rc);
-        UINT dpi = hwnd ? ::GetDpiForWindow(hwnd) : 0;
+        UINT dpi = WindowDpi(hwnd);
         f.dpiScale = (dpi ? float(dpi) : 96.f) / 96.f;
         f.wDip = float(rc.right - rc.left) / f.dpiScale;
         f.hDip = float(rc.bottom - rc.top) / f.dpiScale;

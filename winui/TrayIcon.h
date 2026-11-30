@@ -6,6 +6,7 @@
 #include <string>
 #include "PopupBlocker.h"
 #include "AppSettings.h"
+#include "AppResources.h"
 #pragma comment(lib, "shell32.lib")
 
 namespace TrayIcon
@@ -24,19 +25,21 @@ namespace TrayIcon
 
     inline HWND Hwnd{};
     inline bool Visible = false;
+    inline bool KeepVisible = false;
     inline std::function<void()> OnHideToTray;
     inline std::function<void()> OnRestoreFromTray;
     inline std::function<void()> OnExitRequested;
+    inline std::function<void()> OnBalloonClicked;
 
     inline HICON GetIcon()
     {
         std::wstring path = GetSelfPath();
         HMODULE hm = ::GetModuleHandleW(nullptr);
 
-        // 优先按资源 ID 取小尺寸图标（托盘 16/20/24px 更清晰）；101 = IDI_APPICON（见 winui\app.rc）
+        // 优先按资源 ID 取小尺寸图标（托盘 16/20/24px 更清晰）。
         HICON ic = nullptr;
         if (hm) {
-            ic = (HICON)::LoadImageW(hm, MAKEINTRESOURCEW(101), IMAGE_ICON,
+            ic = (HICON)::LoadImageW(hm, MAKEINTRESOURCEW(IDI_POPKILLER), IMAGE_ICON,
                 ::GetSystemMetrics(SM_CXSMICON), ::GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR);
         }
         if (!ic && hm) ic = ::ExtractIconW(hm, path.c_str(), 0);
@@ -159,8 +162,23 @@ namespace TrayIcon
         nid.hIcon = active ? IconNormal : IconGray;
         wcscpy_s(nid.szTip, active ? L"PopKiller (运行中)" : L"PopKiller (已关闭)");
 
-        ::Shell_NotifyIconW(NIM_ADD, &nid);
-        Visible = true;
+        Visible = ::Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
+    }
+
+    inline void Notify(std::wstring const& title, std::wstring const& text)
+    {
+        Add();
+        if (!Visible) return;
+
+        NOTIFYICONDATAW nid{};
+        nid.cbSize = sizeof(nid);
+        nid.hWnd = Hwnd;
+        nid.uID = 1;
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_INFO;
+        wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
+        wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
+        ::Shell_NotifyIconW(NIM_MODIFY, &nid);
     }
 
     inline void Remove()
@@ -184,8 +202,8 @@ namespace TrayIcon
 
     inline void Restore()
     {
-        Remove();
-        ::ShowWindow(Hwnd, SW_SHOW);
+        if (!KeepVisible) Remove();
+        ::ShowWindow(Hwnd, ::IsIconic(Hwnd) ? SW_RESTORE : SW_SHOW);
         try { if (OnRestoreFromTray) OnRestoreFromTray(); } catch (...) {}
         ::SetForegroundWindow(Hwnd);
     }
@@ -223,6 +241,11 @@ namespace TrayIcon
             if (ev == WM_LBUTTONUP || ev == WM_LBUTTONDBLCLK)
             {
                 Restore();
+            }
+            else if (ev == NIN_BALLOONUSERCLICK && OnBalloonClicked)
+            {
+                Restore();
+                OnBalloonClicked();
             }
             else if (ev == WM_RBUTTONUP)
             {

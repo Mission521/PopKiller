@@ -17,6 +17,9 @@
 #ifndef StageDir
   #define StageDir "..\x64\Release\winui"
 #endif
+#ifndef Win7StageDir
+  #define Win7StageDir "..\x64\Release\win7"
+#endif
 #ifndef AppVer
   #define AppVer "0.11"
 #endif
@@ -54,7 +57,7 @@ UninstallDisplayIcon={app}\{#AppExe}
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.17763
+MinVersion=6.1sp1
 OutputDir={#OutDir}
 OutputBaseFilename={#SetupName}
 Compression=lzma2/ultra64
@@ -63,7 +66,6 @@ WizardStyle=modern
 ShowLanguageDialog=no
 SetupLogging=yes
 CloseApplications=yes
-CloseApplicationsFilter={#AppExe}
 RestartApplications=no
 LicenseFile={#SourcePath}\..\LICENSE.txt
 AllowNoIcons=no
@@ -81,7 +83,9 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"
 Name: "autostart"; Description: "开机自动启动 PopKiller（后台静默运行）"; Flags: unchecked
 
 [Files]
-Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseWin7Payload
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
+Source: "{#StageDir}\StaticML\*"; DestDir: "{app}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
 
 [Dirs]
 ; 程序在自身目录写 rules.json / 日志 / 模型缓存，需要普通用户可写
@@ -93,12 +97,16 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 
 [Registry]
 ; 开机自启（可选任务）；卸载时删除该值
-Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"""; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart
 ; 安装标记；卸载时删除整个键（顺带清理旧 MSI 留下的值）
 Root: HKLM; Subkey: "Software\{#AppName}"; ValueType: string; ValueName: "Installer"; ValueData: "Inno"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+
+[InstallDelete]
+; CloseApplications 会先检查此处旧 EXE 的占用。历史转储目录继续保留。
+Type: files; Name: "{app}\crashpad_handler.exe"
 
 [UninstallDelete]
 ; 卸载时清理运行期文件（升级安装不会触发卸载，数据不受影响）
@@ -110,13 +118,40 @@ Type: files; Name: "{app}\labels.json"
 Type: files; Name: "{app}\crash.log"
 Type: files; Name: "{app}\autostart_debug.log"
 Type: files; Name: "{app}\notifydiag.txt"
-Type: files; Name: "{app}\*.log"
-Type: files; Name: "{app}\*.dmp"
+Type: files; Name: "{app}\logs\blocklog-????-??-??.txt"
+Type: files; Name: "{app}\logs\diagnostic-????-??-??.log"
+Type: files; Name: "{app}\logs\blocklog-????-??-??.txt.tmp.*"
+Type: files; Name: "{app}\logs\diagnostic-????-??-??.log.tmp.*"
+Type: dirifempty; Name: "{app}\logs"
 Type: filesandordirs; Name: "{app}\StaticML"
 
 [Code]
 const
   CUninstKey = '{#UninstKey}';
+
+var
+  Win7Payload, WinUIPayload, InitialModels: Boolean;
+
+function UseWin7Payload(): Boolean;
+begin
+  Result := Win7Payload;
+end;
+
+function UseWinUIPayload(): Boolean;
+begin
+  Result := WinUIPayload;
+end;
+
+function InstallInitialModels(): Boolean;
+begin
+  Result := WinUIPayload and InitialModels;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+    InitialModels := not DirExists(ExpandConstant('{app}\StaticML'));
+end;
 
 function VerPart(const s: String; idx: Integer): Integer;
 var
@@ -156,8 +191,20 @@ end;
 function InitializeSetup(): Boolean;
 var
   cur, dummy: String;
+  Version: TWindowsVersion;
 begin
-  Result := True;
+  GetWindowsVersionEx(Version);
+  Win7Payload := (Version.Major = 6) and (Version.Minor = 1) and
+    (Version.ServicePackMajor >= 1) and (Version.ProductType = VER_NT_WORKSTATION);
+  WinUIPayload := (Version.Major > 10) or ((Version.Major = 10) and
+    ((Version.Minor > 0) or (Version.Build >= 17763)));
+  Result := Win7Payload or WinUIPayload;
+  if not Result then
+  begin
+    SuppressibleMsgBox('PopKiller 需要 Windows 7 SP1 64 位、Windows 10 1809 及以上版本或 Windows 11。',
+      mbError, MB_OK, IDOK);
+    Exit;
+  end;
 
   { 旧版本由 MSI 安装时（会写 HKMU\Software\PopKiller 标记）→ 必须先卸载 }
   if RegQueryStringValue(HKLM, 'Software\{#AppName}', 'Acl', dummy) or

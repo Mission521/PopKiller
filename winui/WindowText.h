@@ -1,12 +1,13 @@
 ﻿#pragma once
 
 #include <windows.h>
+#ifndef POPKILLER_WIN7
 #include <oleauto.h>
 #include <uiautomation.h>
 #include <uiautomationclient.h>
-#include <string>
-
 #pragma comment(lib, "uiautomationcore.lib")
+#endif
+#include <string>
 
 // 读取被拦截弹窗的正文，供日志展示。
 //
@@ -57,6 +58,7 @@ namespace WindowText
         out += part;
     }
 
+#ifndef POPKILLER_WIN7
     // UIA 客户端：只在首次调用时创建；连接/事务超时压到 200ms，避免目标无响应时长时间挂起。
     inline IUIAutomation* GetUia()
     {
@@ -206,6 +208,8 @@ namespace WindowText
         return out;
     }
 
+#endif
+
     struct EnumCtx
     {
         std::wstring* out;
@@ -242,11 +246,16 @@ namespace WindowText
         if (!hwnd || !::IsWindow(hwnd)) return {};
 
         ULONGLONG deadline = ::GetTickCount64() + kTotalBudgetMs;
+#ifdef POPKILLER_WIN7
+        // Windows 7 的 UIA 客户端没有可依赖的事务超时，使用带超时的控件消息。
+        return Sanitize(ReadViaMessages(hwnd, deadline));
+#else
         std::wstring text = ReadViaUia(hwnd, deadline);
         if (text.empty() && ::GetTickCount64() < deadline)
         {
             text = ReadViaMessages(hwnd, deadline);
         }
         return Sanitize(std::move(text));
+#endif
     }
 }

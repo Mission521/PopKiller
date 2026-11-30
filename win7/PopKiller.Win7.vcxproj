@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{FF9E2334-4299-4F0C-AC9B-8666CEDD1400}</ProjectGuid>
+    <ProjectName>PopKiller.Win7</ProjectName>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)' == 'Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup>
+    <TargetName>winui</TargetName>
+    <OutDir>$(MSBuildProjectDirectory)\..\x64\$(Configuration)\win7\</OutDir>
+    <IntDir>$(MSBuildProjectDirectory)\..\x64\$(Configuration)\win7-intermediate\</IntDir>
+    <PythonExe Condition="'$(PythonExe)' == ''">python</PythonExe>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+      <FloatingPointModel>Precise</FloatingPointModel>
+      <WarningLevel>Level4</WarningLevel>
+      <Optimization Condition="'$(Configuration)' == 'Release'">MaxSpeed</Optimization>
+      <RuntimeLibrary Condition="'$(Configuration)' == 'Release'">MultiThreaded</RuntimeLibrary>
+      <RuntimeLibrary Condition="'$(Configuration)' == 'Debug'">MultiThreadedDebug</RuntimeLibrary>
+      <PreprocessorDefinitions>POPKILLER_WIN7;NOMINMAX;WINVER=0x0601;_WIN32_WINNT=0x0601;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(IntDir);$(MSBuildProjectDirectory);$(MSBuildProjectDirectory)\..\winui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <MinimumRequiredVersion>6.01</MinimumRequiredVersion>
+      <AdditionalDependencies>advapi32.lib;bcrypt.lib;comctl32.lib;comdlg32.lib;gdi32.lib;shell32.lib;user32.lib;winhttp.lib;wintrust.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+    <ResourceCompile>
+      <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\winui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ResourceCompile>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Main.cpp" />
+    <ClInclude Include="CommunityDownload.h" />
+    <ClInclude Include="EmbeddedHeuristicML.h" />
+    <ClInclude Include="EmbeddedModels.h" />
+    <ClInclude Include="RuleEditor.h" />
+    <ClInclude Include="Win7Resources.h" />
+    <ClInclude Include="..\winui\DailyLogs.h" />
+    <ClInclude Include="..\winui\ExceptionLog.h" />
+    <ResourceCompile Include="..\winui\app.rc" />
+    <ResourceCompile Include="Win7.rc" />
+    <ResourceCompile Include="..\winui\winui.rc" />
+    <Manifest Include="app.manifest" />
+    <None Include="GenerateModels.py" />
+  </ItemGroup>
+  <Import Project="..\scripts\Version.targets" />
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="GenerateEmbeddedModels" BeforeTargets="ClCompile">
+    <Exec Command="&quot;$(PythonExe)&quot; &quot;$(MSBuildProjectDirectory)\GenerateModels.py&quot; &quot;$(MSBuildProjectDirectory)\..\StaticML&quot; &quot;$(IntDir)EmbeddedModelsData.h&quot;" />
+  </Target>
+</Project>

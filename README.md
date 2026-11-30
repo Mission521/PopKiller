@@ -1,6 +1,6 @@
 # PopKiller
 
-> 基于 WinUI 3 (C++/WinRT) 的 Windows 弹窗拦截工具。
+> Windows 弹窗拦截工具，提供 WinUI 3 界面和 Windows 7 SP1 x64 的 Win32 兼容版。
 > 通过黑白名单规则、共享规则库、启发式特征打分与静态机器学习模型，自动识别并关闭广告及流氓软件弹窗。
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.txt)
@@ -81,13 +81,14 @@
 两种方式任选：
 
 1. **安装包（推荐）**：从 [Releases](https://github.com/lmg325586/PopKiller/releases) 下载 `PopKiller-Beta<x.y.z>-x64-setup.exe`，双击安装。
+   - 统一安装包根据系统自动选择版本。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 3 版；
    - 机器级安装（需管理员权限），中文界面，默认目录 `C:\PopKiller`；
    - 安装时可勾选「创建桌面快捷方式」与「开机自动启动」；
-   - **覆盖升级**：直接安装更高版本即可，规则、配置与 `StaticML` 模型原样保留；
+   - **覆盖升级**：直接安装更高版本即可，保留规则、配置、标注记录与已有 `StaticML` 模型；
    - **卸载**：清理开机自启项与运行期文件（`rules.json`、`winui.ini`、`StaticML\`、日志等）。
-2. **便携包**：下载 `.7z` 解压后运行 `winui.exe`，无需安装。
+2. **WinUI 便携包**：在 Windows 10 1809 及以上或 Windows 11 解压 `.7z` 后运行 `winui.exe`，无需安装。
 
-> 当前为 Beta 阶段，仅在 Windows 11 x64 下充分测试；Windows 10 可运行但 UI 可能存在显示问题。
+> Windows 7 兼容版采用系统界面和托盘气泡通知，内置的双模型随新版安装包更新。社区规则下载使用系统 TLS 1.2 和根证书，离线也可使用本地规则。兼容范围以对应发行版本的说明为准。
 
 ### 首次使用
 
@@ -370,13 +371,15 @@
 | UI | Material | 0 | 界面材质（0=普通，1=Mica） |
 | UI | CloseBehavior | -1 | 关闭行为（-1=每次询问，1=完全退出，2=最小化到托盘） |
 
-本地规则保存在同目录的 `rules.json`，拦截日志保存在 `blocklog.txt`，标注数据保存在 `labels.json`。
+本地规则和标注数据分别保存在程序目录的 `rules.json` 和 `labels.json`。
 
 ---
 
 ## 日志格式
 
-拦截日志保存在程序同目录的 `blocklog.txt`，UTF-8 编码（带 BOM）
+拦截日志写入程序目录的 `logs\blocklog-YYYY-MM-DD.txt`，使用带 BOM 的 UTF-8。未处理异常写入当天的 `logs\diagnostic-YYYY-MM-DD.log`，程序随后静默退出。
+
+程序按 Windows 本地日期清理其他日期的日志。启动时执行清理，运行期间每分钟检查一次，包括托盘运行时。首次启动会从旧文本日志迁移当天记录。
 
 **示例：**
 
@@ -398,7 +401,7 @@
 | `class` | 窗口类名（小写） |
 | `exe` | 进程名（小写） |
 
-在「拦截日志」页面可查看卡片式日志：支持搜索、筛选、手动刷新、清空，展开卡片可看判定依据与原始事件。日志文件超过 1 MiB 时自动截断。
+在「拦截日志」页面可查看卡片式日志：支持搜索、筛选、手动刷新、清空，展开卡片可看判定依据与原始事件。当天的拦截日志超过约 1 MiB 后按原有策略截断。
 
 ---
 
@@ -420,7 +423,6 @@
 - [nlohmann/json](https://github.com/nlohmann/json) — JSON 解析（已包含在 `vendor/` 目录）
 - [Microsoft.ML.OnnxRuntime](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime) — ONNX 模型推理引擎（NuGet 自动还原，用于机器学习识别）
 - Windows App SDK — WinUI 3 框架（NuGet 自动还原）
-- [Crashpad](https://crashpad.chromium.org/) — Chromium 崩溃处理组件（Apache License 2.0），以预编译包 `Crashpad_Windows_x64_v0.3.0`（`client.lib` + `crashpad_handler.exe`）接入，用于崩溃转储
 
 ### 编译步骤
 
@@ -430,17 +432,15 @@ git clone https://github.com/lmg325586/PopKiller.git
 cd PopKiller
 ```
 
-1. 双击 `winui.slnx` 打开解决方案；
-2. 选择 `x64 / Release` 配置；
-3. 生成解决方案（首次生成会自动还原 NuGet 包，包括 Windows App SDK 与 ONNX Runtime）；另需把 Crashpad 预编译包放在仓库同级目录 `Crashpad_Windows_x64_v0.3.0`（或用 `msbuild /p:CrashpadRoot=<路径>` 指定），构建后会把 `crashpad_handler.exe` 复制到输出目录；
-4. 预构建事件会自动运行 `scripts/GenerateVersion.ps1`，根据 git 提交哈希与日期生成 `VersionInfo.h`；
-5. 输出目录下的 `winui.exe` 即为可执行文件；
-6. 确保 `StaticML\` 目录下的两个 `.onnx` 模型文件与 `winui.exe` 在同一目录层级；
-7. （可选）生成安装包：安装 [Inno Setup 6.5+ / 7.x](https://jrsoftware.org/isdl.php)（中文语言文件已随仓库提供），再执行
-   `pwsh -File installer\New-Setup.ps1 -Version x.y.z`，产物输出到 `dist\`。
+在 Windows 上构建 WinUI 和 Win7 并打包：
 
-> 说明：本项目为**自包含（self-contained）**部署，Release 包内已含 Windows App SDK 运行时，**目标机无需单独安装**；建议目标机具备 VC++ 2015–2022 x64 运行库。
-> 构建时 `winui.vcxproj` 会从本机已安装的 WinAppSDK 框架包复制 `Microsoft.WindowsAppRuntime.Insights.Resource.dll` 到输出目录（`AppNotificationManager.Register()` 需要该文件，见 WindowsAppSDK #6774）；请确保**构建机**已安装对应的 WinAppSDK Runtime。
+```powershell
+pwsh -File scripts\Build.ps1
+```
+
+本地依赖、参数及 GitHub Actions 配置见[安装包构建说明](installer/README.md)。安装包写入 `dist\`，版本默认取自 `VERSION`。
+
+开发时可用 Visual Studio 打开 `winui.slnx`，或者直接构建 `win7\PopKiller.Win7.vcxproj`。手动构建 WinUI 时，请还原 NuGet 并准备对应的 Windows App SDK 2.4.0 运行时。手动构建 Win7 时，请为 `PythonExe` 指定可导入 `onnx` 的 Python 解释器。
 
 ---
 
@@ -453,11 +453,14 @@ PopKiller/
 ├── community_rules_sha256_updata.bat  # 一键更新 SHA256 脚本
 ├── README.md                     # 项目说明
 ├── LICENSE.txt                   # MIT 许可证
+├── VERSION                       # 默认程序与安装包版本
 ├── winui.slnx                    # Visual Studio 解决方案
+├── win7/                         # Win32 兼容版、内置模型生成及验证
 ├── .gitattributes                # Git 属性（规则文件标记为 binary，防止换行符转换）
 ├── docs/                         # 文档与截图
 ├── scripts/                      # 构建脚本
-│   ├── GenerateVersion.ps1      # 预构建版本号生成（日期 + git 哈希）
+│   ├── Build.ps1                # 编译两版并生成统一安装包
+│   ├── GenerateVersion.ps1      # 生成程序版本资源
 │   └── Update-CommunitySha.ps1   # 更新 community_rules_sha256 的 PowerShell 脚本
 ├── StaticML/                     # 机器学习模型文件
 │   ├── popup_rf.onnx              # 随机森林模型
@@ -497,8 +500,7 @@ PopKiller/
     ├── CrashHandler.h              # 崩溃转储与全局异常处理
     ├── AppSettings.h               # 配置读写（ini）
     ├── AppTheme.h                  # 主题与标题栏（含原生菜单深色模式）
-    ├── VersionInfo.h               # 自动生成的版本号（预构建脚本生成）
-    ├── winui.rc                    # 版本资源文件
+    ├── winui.rc                    # 两版共用的 Windows 程序版本资源
     ├── vendor/json.hpp             # nlohmann/json 库
     └── Assets/
 ```
@@ -565,7 +567,6 @@ PopKiller/
 
 [MIT License](LICENSE.txt)
 
-第三方组件：Crashpad 采用 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)，以预编译库与 `crashpad_handler.exe` 形式随程序分发，未修改其源码。
 
 ## Contributors ✨
 

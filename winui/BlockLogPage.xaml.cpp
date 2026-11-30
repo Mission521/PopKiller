@@ -40,10 +40,10 @@ namespace
 
     // 从 offset 读到文件尾，只保留到最后一个换行为止（末尾没写完的半行留给下次），
     // consumed 返回对齐到整行后的新偏移，供增量读取接着往后读。
-    std::wstring ReadLogTextFrom(uint64_t offset, uint64_t& consumed)
+    std::wstring ReadLogTextFrom(std::wstring const& path, uint64_t offset, uint64_t& consumed)
     {
         consumed = 0;
-        HANDLE hf = ::CreateFileW(PopupBlocker::LogPath().c_str(), GENERIC_READ,
+        HANDLE hf = ::CreateFileW(path.c_str(), GENERIC_READ,
             FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (hf == INVALID_HANDLE_VALUE) return {};
         LARGE_INTEGER pos{}; pos.QuadPart = static_cast<LONGLONG>(offset);
@@ -74,10 +74,10 @@ namespace
             if (auto style = res.try_as<winrt::Microsoft::UI::Xaml::Style>()) d.Style(style);
     }
 
-    uint64_t LogWriteTime()
+    uint64_t LogWriteTime(std::wstring const& path)
     {
         WIN32_FILE_ATTRIBUTE_DATA a{};
-        if (!::GetFileAttributesExW(PopupBlocker::LogPath().c_str(), GetFileExInfoStandard, &a)) return 0;
+        if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a)) return 0;
         ULARGE_INTEGER u{};
         u.LowPart = a.ftLastWriteTime.dwLowDateTime;
         u.HighPart = a.ftLastWriteTime.dwHighDateTime;
@@ -811,10 +811,10 @@ namespace winrt::winui::implementation
         }
     }
 
-    void BlockLogPage::ReloadFromFile()
+    void BlockLogPage::ReloadFromFile(std::wstring const& path)
     {
         uint64_t consumed = 0;
-        std::wstringstream ss(ReadLogTextFrom(0, consumed));
+        std::wstringstream ss(ReadLogTextFrom(path, 0, consumed));
         // 空文件也归零：否则清空/轮转后残留旧大小，增量读取会长期失配
         m_lastFileSize = consumed;
         std::wstring line;
@@ -889,10 +889,10 @@ namespace winrt::winui::implementation
         m_inApplyFilter = false;
     }
 
-    void BlockLogPage::AppendNewLines()
+    void BlockLogPage::AppendNewLines(std::wstring const& path)
     {
         uint64_t consumed = 0;
-        std::wstring text = ReadLogTextFrom(m_lastFileSize, consumed);
+        std::wstring text = ReadLogTextFrom(path, m_lastFileSize, consumed);
         if (consumed > m_lastFileSize) m_lastFileSize = consumed;
         if (text.empty()) return;
 
@@ -992,10 +992,14 @@ namespace winrt::winui::implementation
     void BlockLogPage::Load(bool force)
     {
         PopupBlocker::FlushLog();
-        uint64_t t = LogWriteTime();
-        if (force || t != m_lastWrite) {
+        auto day = DailyLogs::Today();
+        auto path = PopupBlocker::LogPath(day);
+        uint64_t t = LogWriteTime(path);
+        if (force || day != m_logDay || t != m_lastWrite) {
+            m_logDay = day;
             m_lastWrite = t;
-            ReloadFromFile();
+            m_selectedRaw.clear();
+            ReloadFromFile(path);
             SampleLabels::Load(m_labels);
             ApplyFilter();
         }
@@ -1008,8 +1012,11 @@ namespace winrt::winui::implementation
         auto strongThis = get_strong();
         if (!strongThis) return;
 
+        auto day = DailyLogs::Today();
+        if (day != m_logDay) { Load(true); return; }
+        auto path = PopupBlocker::LogPath(day);
         WIN32_FILE_ATTRIBUTE_DATA fad{};
-        if (!::GetFileAttributesExW(PopupBlocker::LogPath().c_str(), GetFileExInfoStandard, &fad)) return;
+        if (!::GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad)) return;
         uint64_t size = (static_cast<uint64_t>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
         ULARGE_INTEGER u{};
         u.LowPart = fad.ftLastWriteTime.dwLowDateTime;
@@ -1019,7 +1026,7 @@ namespace winrt::winui::implementation
         if (wt == m_lastWrite && size == m_lastFileSize) return;
         if (size < m_lastFileSize) { m_lastFileSize = 0; Load(true); return; }
         m_lastWrite = wt;
-        AppendNewLines();
+        AppendNewLines(path);
     }
 
     void BlockLogPage::Filter_Changed(IInspectable const&, Controls::SelectionChangedEventArgs const&) { ApplyFilter(); }
@@ -1049,11 +1056,12 @@ namespace winrt::winui::implementation
 
         auto xamlRoot = this->XamlRoot();
         if (!xamlRoot) co_return;
+        auto day = DailyLogs::Today();
 
         // 代码创建：声明在页面 XAML 树里的 ContentDialog 无入场动画（WinUI #8476 §9）
         Controls::ContentDialog dialog;
         dialog.Title(box_value(hstring(L"清空日志？")));
-        dialog.Content(box_value(hstring(L"清空后 blocklog.txt 中的全部记录将被删除，且无法恢复。")));
+        dialog.Content(box_value(hstring(L"清空当天的拦截日志后，记录无法恢复。")));
         dialog.PrimaryButtonText(L"清空");
         dialog.CloseButtonText(L"取消");
         dialog.DefaultButton(Controls::ContentDialogButton::Close);
@@ -1069,7 +1077,7 @@ namespace winrt::winui::implementation
         }
         if (result != Controls::ContentDialogResult::Primary) co_return;
 
-        PopupBlocker::ClearLog();
+        PopupBlocker::ClearLog(day);
         Load(true);
     }
 

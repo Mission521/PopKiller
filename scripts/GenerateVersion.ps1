@@ -1,42 +1,45 @@
-if ($PSVersionTable.PSEdition -ne 'Core' -or $PSVersionTable.PSVersion.Major -lt 7) {
-    throw "This script requires PowerShell 7 (pwsh). Run it with: pwsh -File `"$PSCommandPath`""
-}
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+    [string]$Version,
+    [string]$OutputDir
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'BuildCommon.ps1')
+
 $root = Split-Path -Parent $PSScriptRoot
+$Version = Resolve-PopKillerVersion -Version $Version
+if (-not $OutputDir) { $OutputDir = Join-Path $root 'x64/version' }
+$OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
 
-$gitHash = "unknown"
-try { $gitHash = (git rev-parse --short HEAD) 2>$null } catch {}
-if (-not $gitHash) { $gitHash = "unknown" }
-$date = Get-Date -Format "yyyyMMdd"
-
-$baseVersion = "0.11"
-$displayString = "Beta $baseVersion ($date.$gitHash)"
-$headerPath = Join-Path $root "winui\VersionInfo.h"
-$content = "#pragma once`r`n#define APP_VERSION_STRING L`"$displayString`"`r`n"
-
-$need = $true
-if (Test-Path $headerPath) {
-    $old = Get-Content $headerPath -Raw
-    if ($old -and $old.Contains($displayString)) { $need = $false }
-}
-if ($need) {
-    [System.IO.File]::WriteAllText($headerPath, $content)
-    Write-Host "VersionInfo.h -> $displayString"
-} else {
-    Write-Host "VersionInfo.h up-to-date"
-}
-
-$rcPath = Join-Path $root "winui\winui.rc"
-if (Test-Path $rcPath) {
-    $rc = [System.IO.File]::ReadAllText($rcPath)
-    if (-not $rc.Contains($displayString)) {
-        $verStr = "$baseVersion.$date.$gitHash"
-        $verParts = $baseVersion -split '\.'
-        $verQuad = "0,$($verParts[1]),0,0"
-        $rc = [regex]::Replace($rc, 'FILEVERSION\s+[\d,]+', "FILEVERSION $verQuad")
-        $rc = [regex]::Replace($rc, 'PRODUCTVERSION\s+[\d,]+', "PRODUCTVERSION $verQuad")
-        $rc = [regex]::Replace($rc, '(?<=VALUE "FileVersion",\s*")[^"]*', $verStr)
-        $rc = [regex]::Replace($rc, '(?<=VALUE "ProductVersion",\s*")[^"]*', $verStr)
-        [System.IO.File]::WriteAllText($rcPath, $rc)
-        Write-Host "winui.rc -> $verStr"
+$gitHash = 'unknown'
+$git = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($git) {
+    try {
+        $candidate = & $git.Source -C $root rev-parse --short HEAD 2>$null
+        if ($LASTEXITCODE -eq 0 -and $candidate -match '^[0-9a-f]+$') { $gitHash = $candidate }
+    } catch {
+        # 从不带 .git 的源码归档构建时采用默认值。
     }
+}
+$date = Get-Date -Format 'yyyyMMdd'
+$versionParts = @($Version.Split('.') + @('0', '0'))[0..3]
+$display = "Beta $Version ($date.$gitHash)"
+$header = @"
+#ifndef POPKILLER_VERSION_INFO_H
+#define POPKILLER_VERSION_INFO_H
+#define POPKILLER_VERSION_NUMBER $($versionParts -join ',')
+#define POPKILLER_VERSION_TEXT "$Version"
+#define APP_VERSION_STRING L"$display"
+#endif
+"@
+$header += [Environment]::NewLine
+
+New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
+$path = Join-Path $OutputDir 'PopKillerVersionInfo.h'
+if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+    [IO.File]::ReadAllText($path) -cne $header) {
+    [IO.File]::WriteAllText($path, $header)
+    Write-Host "PopKillerVersionInfo.h → $display"
 }

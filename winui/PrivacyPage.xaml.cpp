@@ -1,10 +1,6 @@
 ﻿#include "pch.h"
 #include "PrivacyPage.xaml.h"
-#if __has_include("VersionInfo.h")
-#include "VersionInfo.h"
-#else
-#define APP_VERSION_STRING L"Beta 0.10"
-#endif
+#include <PopKillerVersionInfo.h>
 #if __has_include("PrivacyPage.g.cpp")
 #include "PrivacyPage.g.cpp"
 #endif
@@ -28,7 +24,8 @@ PopKiller 完全在本机运行，默认不向互联网发送任何数据。
 
 一、本地数据
 为识别弹窗，运行时会读取窗口的进程名、路径、标题、类名、样式、进程签名状态与创建时间，以及弹窗与鼠标光标的相对距离，并由本机启发式与模型计算特征评分。这些信息仅写入程序所在目录的本地文件，不会自动上传：
-· blocklog.txt —— 拦截 / 放行 / 监控日志
+· logs\blocklog-YYYY-MM-DD.txt —— 拦截 / 放行 / 监控日志
+· logs\diagnostic-YYYY-MM-DD.log —— 未处理异常的时间、错误码和可用消息
 · rules.json —— 黑名单 / 白名单与规则
 · labels.json —— 日志页标注缓存
 · winui.ini —— 程序设置
@@ -43,7 +40,7 @@ PopKiller 完全在本机运行，默认不向互联网发送任何数据。
 无遥测、统计或崩溃上报，无需账号；不读取文件内容、剪贴板、浏览历史或键盘输入。
 
 四、你的控制
-可随时在设置中关闭弹窗拦截、社区规则或开机自启，并自行删除上述本地文件。以 MSI 安装时，卸载会移除程序文件、自启注册表项，并删除上述运行期数据文件（rules.json、winui.ini、blocklog.txt、labels.json、StaticML 等）。日志满约 1 MB 会自动截断。)";
+可随时在设置中关闭弹窗拦截、社区规则或开机自启，并自行删除上述本地文件。使用安装包安装时，卸载会移除程序文件、自启注册表项和上述运行期数据。异常日志与拦截日志仅保留 Windows 本地日期当天的记录；拦截日志超过约 1 MB 会自动截断。)";
         PrivacyText().Text(text);
     }
 
