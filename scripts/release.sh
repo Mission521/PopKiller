@@ -55,8 +55,33 @@ if [ "$push_tag" = false ]; then
 fi
 
 git fetch --no-tags origin refs/heads/master
-git merge-base --is-ancestor FETCH_HEAD HEAD ||
-    fail '无法快进推送 master。请先同步 origin/master 后再发布。'
+upstream=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+head=$(git rev-parse --verify HEAD)
+if git merge-base --is-ancestor "$upstream" "$head"; then
+    :
+else
+    [ "$?" -eq 1 ] || fail '无法比较本地 master 和 origin/master。'
+    if git merge-base --is-ancestor "$head" "$upstream"; then
+        changes=$(git status --porcelain=v1 --untracked-files=normal)
+        if [ -z "$changes" ]; then
+            git merge --ff-only --no-autostash --no-overwrite-ignore "$upstream"
+        else
+            untracked=$(git ls-files --others --exclude-standard)
+            if [ -n "$untracked" ] || ! git diff --cached --quiet -- || ! git diff --quiet "$upstream" --; then
+                fail '本地 master 落后于 origin/master，且有独立的本地改动。请先处理改动并同步分支。'
+            fi
+            current_head=$(git rev-parse --verify HEAD)
+            current_branch=$(git branch --show-current)
+            [ "$current_head" = "$head" ] && [ "$current_branch" = master ] ||
+                fail '同步期间本地分支发生变化，请重新检查后再试。'
+            # 工作区已包含远端文件，仅推进分支和索引。
+            git reset --mixed "$upstream"
+        fi
+    else
+        [ "$?" -eq 1 ] || fail '无法比较本地 master 和 origin/master。'
+        fail '本地 master 与 origin/master 已分叉。请先同步分支后再发布。'
+    fi
+fi
 
 reuse_tag=false
 if [ "$push_tag" = true ]; then

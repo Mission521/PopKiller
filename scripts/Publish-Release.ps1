@@ -42,6 +42,36 @@ if (Invoke-ReleaseGit diff --name-only --diff-filter=U) {
     throw '工作区有未解决的冲突，请先处理冲突。'
 }
 
+Invoke-ReleaseGit fetch --no-tags origin refs/heads/master
+$upstream = Invoke-ReleaseGit rev-parse --verify 'FETCH_HEAD^{commit}'
+$head = Invoke-ReleaseGit rev-parse --verify HEAD
+& git -C $root merge-base --is-ancestor $upstream $head
+if ($LASTEXITCODE -ne 0) {
+    if ($LASTEXITCODE -ne 1) { throw '无法比较本地 master 和 origin/master。' }
+    & git -C $root merge-base --is-ancestor $head $upstream
+    if ($LASTEXITCODE -eq 1) { throw '本地 master 与 origin/master 已分叉。请先同步分支后再发布。' }
+    if ($LASTEXITCODE -ne 0) { throw '无法比较本地 master 和 origin/master。' }
+
+    $changes = Invoke-ReleaseGit status --porcelain=v1 --untracked-files=normal
+    if (-not $changes) {
+        Invoke-ReleaseGit merge --ff-only --no-autostash --no-overwrite-ignore $upstream
+    } else {
+        $untracked = Invoke-ReleaseGit ls-files --others --exclude-standard
+        & git -C $root diff --cached --quiet --
+        $hasStagedChanges = $LASTEXITCODE -ne 0
+        & git -C $root diff --quiet $upstream --
+        if ($untracked -or $hasStagedChanges -or $LASTEXITCODE -ne 0) {
+            throw '本地 master 落后于 origin/master，且有独立的本地改动。请先处理改动并同步分支。'
+        }
+        if ((Invoke-ReleaseGit rev-parse --verify HEAD) -cne $head -or
+            (Invoke-ReleaseGit branch --show-current) -cne 'master') {
+            throw '同步期间本地分支发生变化，请重新检查后再试。'
+        }
+        # 工作区已包含远端文件，仅推进分支和索引。
+        Invoke-ReleaseGit reset --mixed $upstream
+    }
+}
+
 $changes = Invoke-ReleaseGit status --porcelain=v1 --untracked-files=normal
 if ($changes -and -not $IncludeAllChanges) {
     throw '工作区有未提交改动。请先提交，或显式指定 -IncludeAllChanges。'
@@ -56,12 +86,6 @@ if (-not $PushTag) {
     }
 }
 $currentVersion = if ($Version -and [IO.File]::Exists($versionFile)) { [IO.File]::ReadAllText($versionFile).Trim() }
-
-Invoke-ReleaseGit fetch --no-tags origin refs/heads/master
-& git -C $root merge-base --is-ancestor FETCH_HEAD HEAD
-if ($LASTEXITCODE -ne 0) {
-    throw '无法快进推送 master。请先同步 origin/master 后再发布。'
-}
 
 $reuseTag = $false
 $commitMessage = if ($Version) { "Update version to $Version" } else { 'Update project files' }
