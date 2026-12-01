@@ -36,6 +36,7 @@ fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 branch_refspec=refs/heads/master:refs/heads/master
+actions_url='https://github.com/Mission521/PopKiller/actions/workflows/build-windows.yml'
 
 branch=$(git branch --show-current)
 [ "$branch" = master ] || fail '请切换到 master 分支后发布。'
@@ -47,6 +48,11 @@ for state in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD rebase-apply rebase-merge s
 done
 conflicts=$(git diff --name-only --diff-filter=U)
 [ -z "$conflicts" ] || fail '工作区有未解决的冲突，请先处理冲突。'
+
+if [ "$push_tag" = false ]; then
+    command -v gh >/dev/null || fail '普通推送需要 GitHub CLI（gh）来启动 Actions。'
+    gh auth status --hostname github.com || fail '请先运行 gh auth login 登录 GitHub。'
+fi
 
 git fetch --no-tags origin refs/heads/master
 git merge-base --is-ancestor FETCH_HEAD HEAD ||
@@ -97,5 +103,7 @@ if [ "$push_tag" = true ]; then
 else
     git push --no-follow-tags origin "$branch_refspec"
     printf '%s\n' '已推送 master。'
+    gh workflow run build-windows.yml --repo Mission521/PopKiller --ref master ||
+        fail "master 已推送。请在 Actions 确认构建是否已创建，再决定是否重试。$actions_url"
 fi
-printf '%s\n' 'https://github.com/Mission521/PopKiller/actions/workflows/build-windows.yml'
+printf '%s\n' "$actions_url"

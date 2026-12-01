@@ -2,7 +2,6 @@ name: Build Windows installer
 
 on:
   push:
-    branches: [master]
     tags: ['v[0-9]*']
   workflow_dispatch:
     inputs:
@@ -107,3 +106,38 @@ jobs:
 
           gh release create "$GITHUB_REF_NAME" "$installer" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --prerelease --generate-notes --title "PopKiller $RELEASE_VERSION"
+
+  cleanup-test-branch:
+    if: ${{ github.repository == 'Mission521/PopKiller' && github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && startsWith(github.ref, 'refs/heads/codex/verify-') && needs.build.outputs.artifact-id != '' }}
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Delete the uploaded test branch
+        shell: bash
+        run: |
+          case "$GITHUB_REF" in
+            refs/heads/codex/verify-?*) ;;
+            *) exit 0 ;;
+          esac
+
+          if remote_ref=$(git ls-remote --exit-code --heads origin "$GITHUB_REF"); then
+            if [[ "${remote_ref%%$'\t'*}" != "$GITHUB_SHA" ]]; then
+              echo "Branch $GITHUB_REF has advanced and will be kept."
+              exit 0
+            fi
+          else
+            result=$?
+            if [[ "$result" == 2 ]]; then
+              echo "Branch $GITHUB_REF has already been removed."
+              exit 0
+            fi
+            exit "$result"
+          fi
+
+          git push --no-follow-tags --force-with-lease="$GITHUB_REF:$GITHUB_SHA" origin ":$GITHUB_REF"

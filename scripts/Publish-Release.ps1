@@ -20,6 +20,7 @@ if ($Version) {
 }
 $versionFile = Join-Path $root 'VERSION'
 $branchRefspec = 'refs/heads/master:refs/heads/master'
+$actionsUrl = 'https://github.com/Mission521/PopKiller/actions/workflows/build-windows.yml'
 
 function Invoke-ReleaseGit {
     & git -C $root @args
@@ -44,6 +45,15 @@ if (Invoke-ReleaseGit diff --name-only --diff-filter=U) {
 $changes = Invoke-ReleaseGit status --porcelain=v1 --untracked-files=normal
 if ($changes -and -not $IncludeAllChanges) {
     throw '工作区有未提交改动。请先提交，或显式指定 -IncludeAllChanges。'
+}
+if (-not $PushTag) {
+    if (-not (Get-Command gh -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw '普通推送需要 GitHub CLI（gh）来启动 Actions。'
+    }
+    & gh auth status --hostname github.com
+    if ($LASTEXITCODE -ne 0) {
+        throw '请先运行 gh auth login 登录 GitHub。'
+    }
 }
 $currentVersion = if ($Version -and [IO.File]::Exists($versionFile)) { [IO.File]::ReadAllText($versionFile).Trim() }
 
@@ -115,5 +125,9 @@ if ($PushTag) {
 } else {
     Invoke-ReleaseGit push --no-follow-tags origin $branchRefspec
     Write-Host '已推送 master。'
+    & gh workflow run build-windows.yml --repo Mission521/PopKiller --ref master
+    if ($LASTEXITCODE -ne 0) {
+        throw "master 已推送。请在 Actions 确认构建是否已创建，再决定是否重试。$actionsUrl"
+    }
 }
-Write-Host 'https://github.com/Mission521/PopKiller/actions/workflows/build-windows.yml'
+Write-Host $actionsUrl

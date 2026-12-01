@@ -17,13 +17,15 @@ pwsh -File scripts\Build.ps1 -Version 0.11.2 -OutputDir 'D:\Build Output'
 
 ## GitHub Actions
 
-推送到 `master` 会触发构建。也可在 **Actions → Build Windows installer → Run workflow** 中指定版本手动构建。成功后在运行详情的 **Artifacts** 下载 `PopKiller-x64-setup`。
+普通推送脚本成功推送 `master` 后会启动一次构建。直接使用 `git push origin master` 后，可在 **Actions → Build Windows installer → Run workflow** 手动启动并指定版本。安装包可在运行详情的 **Artifacts** 下载。
+
+手动构建 `codex/verify-*` 临时分支时，安装包上传成功后会自动清理仍指向该次构建提交的分支。构建或上传失败、分支已有新提交时会保留分支。清理后的产物仍可从原来的 Actions 运行下载。
 
 ### 发布预发行版
 
 将 `v0.11.2` 这类版本标签推送到 `Mission521/PopKiller`。构建成功后，GitHub Actions 会公开标题为 `PopKiller 0.11.2` 的预发行版，并附上 `PopKiller-0.11.2-x64-setup.exe`。[Releases](https://github.com/Mission521/PopKiller/releases)
 
-两个脚本默认只推送 `master`。指定发布参数后，脚本会原子推送分支和本次附注标签。运行前确认 `origin` 指向 `Mission521/PopKiller`。推送成功后可在 Actions 查看进度。若推送失败，修正错误后可用同一命令重试。
+运行前确认 `origin` 指向 `Mission521/PopKiller`。普通推送需要 GitHub CLI，并通过 `gh auth login` 登录有权启动工作流的账号。指定发布参数后，脚本会原子推送分支和本次附注标签，标签触发构建与发布。推送后可在 Actions 查看进度。
 
 Windows 使用 PowerShell 7，默认要求工作区干净。可用 `-Version` 更新并提交 `VERSION`，用 `-IncludeAllChanges` 一并提交其他已暂存、未暂存和未忽略的 Git 改动。使用 `-PushTag` 发布时必须提供 `-Version`。
 
