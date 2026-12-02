@@ -1,8 +1,6 @@
 #pragma once
-#include <bcrypt.h>
-#include <winhttp.h>
-#include <memory>
 #include "PopupBlocker.h"
+#include "WinHttpSupport.h"
 
 namespace CommunityDownload
 {
@@ -12,7 +10,7 @@ namespace CommunityDownload
         std::wstring error;
     };
 
-    using HttpHandle = std::unique_ptr<void, decltype(&::WinHttpCloseHandle)>;
+    using WinHttpSupport::HttpHandle;
 
     inline std::wstring NetworkError(DWORD code)
     {
@@ -74,43 +72,19 @@ namespace CommunityDownload
 
     inline std::wstring Sha256(std::string const& body)
     {
-        BCRYPT_ALG_HANDLE algorithm{};
-        if (::BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) < 0)
-            return {};
-        struct CloseAlgorithm
-        {
-            BCRYPT_ALG_HANDLE handle;
-            ~CloseAlgorithm() { ::BCryptCloseAlgorithmProvider(handle, 0); }
-        } provider{ algorithm };
-
-        std::array<UCHAR, 32> digest{};
-        BCRYPT_HASH_HANDLE hash{};
-        if (::BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0) < 0) return {};
-        auto status = ::BCryptHashData(hash, reinterpret_cast<PUCHAR>(const_cast<char*>(body.data())),
-            static_cast<ULONG>(body.size()), 0);
-        if (status >= 0) status = ::BCryptFinishHash(hash, digest.data(), static_cast<ULONG>(digest.size()), 0);
-        ::BCryptDestroyHash(hash);
-        if (status < 0) return {};
-
-        constexpr wchar_t hex[] = L"0123456789abcdef";
-        std::wstring value;
-        for (UCHAR byte : digest)
-        {
-            value.push_back(hex[byte >> 4]);
-            value.push_back(hex[byte & 15]);
-        }
-        return value;
+        WinHttpSupport::Sha256 hash;
+        if (!hash.Add(body.data(), static_cast<ULONG>(body.size()))) return {};
+        auto digest = hash.Finish();
+        return { digest.begin(), digest.end() };
     }
 
     inline Result Run()
     {
-        HttpHandle session(::WinHttpOpen(L"PopKiller", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0), ::WinHttpCloseHandle);
-        if (!session || !::WinHttpSetTimeouts(session.get(), 5000, 5000, 5000, 5000))
+        auto session = WinHttpSupport::OpenSession(L"PopKiller", 5000);
+        if (!session)
             return { {}, NetworkError(::GetLastError()) };
 
-        DWORD protocols = WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2;
-        if (!::WinHttpSetOption(session.get(), WINHTTP_OPTION_SECURE_PROTOCOLS, &protocols, sizeof(protocols)))
+        if (!WinHttpSupport::EnableTls12(session.get()))
             return { {}, L"系统 WinHTTP 无法启用 TLS 1.2，请检查 Windows 7 更新和 TLS 设置。" };
 
         HttpHandle connection(::WinHttpConnect(session.get(), PopupBlocker::kCommunityHost,

@@ -89,7 +89,8 @@ Name: "autostart"; Description: "开机自动启动 PopKiller（后台静默运�
 
 [Files]
 Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseWin7Payload
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
+Source: "{#Win7StageDir}\PopKiller.Update.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,\PopKiller.Update.exe,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
 Source: "{#StageDir}\StaticML\*"; DestDir: "{app}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
 
 Source: "{#SourcePath}\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -107,7 +108,7 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app
 
 [Registry]
 ; 开机自启（可选任务）；卸载时删除该值
-Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart; Check: WriteStartupTask
 ; 安装标记；卸载时删除整个键（顺带清理旧 MSI 留下的值）
 Root: HKLM; Subkey: "Software\{#AppName}"; ValueType: string; ValueName: "Installer"; ValueData: "Inno"; Flags: uninsdeletekey
 
@@ -140,7 +141,12 @@ const
   CUninstKey = '{#UninstKey}';
 
 var
-  Win7Payload, WinUIPayload, InitialModels: Boolean;
+  Win7Payload, WinUIPayload, InitialModels, ManagedUpdate: Boolean;
+
+function WriteStartupTask(): Boolean;
+begin
+  Result := not ManagedUpdate;
+end;
 
 function UseWin7Payload(): Boolean;
 begin
@@ -202,7 +208,12 @@ function InitializeSetup(): Boolean;
 var
   cur, dummy: String;
   Version: TWindowsVersion;
+  i: Integer;
 begin
+  for i := 1 to ParamCount do
+    if CompareText(ParamStr(i), '/POPKILLERUPDATE') = 0 then
+      ManagedUpdate := True;
+
   GetWindowsVersionEx(Version);
   Win7Payload := (Version.Major = 6) and (Version.Minor = 1) and
     (Version.ServicePackMajor >= 1) and (Version.ProductType = VER_NT_WORKSTATION);
@@ -220,10 +231,10 @@ begin
   if RegQueryStringValue(HKLM, 'Software\{#AppName}', 'Acl', dummy) or
      RegQueryStringValue(HKLM, 'Software\{#AppName}', 'StartMenu', dummy) then
   begin
-    MsgBox('检测到通过 MSI 安装的 PopKiller。' + #13#10#13#10 +
+    SuppressibleMsgBox('检测到通过 MSI 安装的 PopKiller。' + #13#10#13#10 +
       '请先在“设置 → 应用”中卸载旧版，再运行本安装包。' + #13#10 +
       '注意：MSI 卸载会清理规则/配置/模型，卸载前请备份 rules.json、winui.ini 与 StaticML 文件夹。',
-      mbError, MB_OK);
+      mbError, MB_OK, IDOK);
     Result := False;
     Exit;
   end;
@@ -233,11 +244,26 @@ begin
   begin
     if CompareVer('{#AppVer}', cur) < 0 then
     begin
-      MsgBox('已安装更高版本的 PopKiller（' + cur + '）。' + #13#10 +
-        '如确需降级，请先卸载当前版本。', mbError, MB_OK);
+      SuppressibleMsgBox('已安装更高版本的 PopKiller（' + cur + '）。' + #13#10 +
+        '如确需降级，请先卸载当前版本。', mbError, MB_OK, IDOK);
       Result := False;
     end;
   end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  marker, location, installedVersion: String;
+begin
+  Result := '';
+  if not ManagedUpdate then Exit;
+  if not RegQueryStringValue(HKLM, 'Software\{#AppName}', 'Installer', marker) or (marker <> 'Inno') or
+     not RegQueryStringValue(HKLM, CUninstKey, 'InstallLocation', location) or (location = '') or
+     not RegQueryStringValue(HKLM, CUninstKey, 'DisplayVersion', installedVersion) or
+     (CompareVer('{#AppVer}', installedVersion) <= 0) or
+     (CompareText(RemoveBackslashUnlessRoot(WizardDirValue), RemoveBackslashUnlessRoot(location)) <> 0) or
+     not FileExists(AddBackslash(location) + '{#AppExe}') then
+    Result := '现有 PopKiller 安装已变更，未执行自动覆盖升级。';
 end;
 
 procedure DeleteLegacyStartupShortcuts();
@@ -262,6 +288,7 @@ begin
     { 自启项可能由程序自己写入（未勾选安装任务），这里无条件清理 }
     RegDeleteValue(HKCU, '{#RunKey}', '{#AppName}');
     RegDeleteValue(HKLM, '{#RunKey}', '{#AppName}');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\{#AppName}\Updates');
     DeleteLegacyStartupShortcuts();
     DeleteMenuShortcuts();
   end;

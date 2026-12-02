@@ -256,11 +256,15 @@ try {
     Confirm-BuildOutput $winUiOutput $Version @(
         'Assets/app.png', 'Microsoft.WindowsAppRuntime.Insights.Resource.dll')
 
-    $phase = '编译 Win7 Release x64'
+    $phase = '编译 Win7 和更新助手 Release x64'
     Write-Host "[$phase]"
     Invoke-BuildTool $MSBuild (@((Join-Path $root 'win7/PopKiller.Win7.vcxproj'), '-t:Build',
         "-p:PythonExe=$modelPython") + $common)
-    Confirm-BuildOutput $win7Output $Version
+    Confirm-BuildOutput $win7Output $Version @('PopKiller.Update.exe')
+    $helper = Join-Path $win7Output 'PopKiller.Update.exe'
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($helper).ProductVersion -cne $Version) {
+        throw "产物 $helper 的版本资源与 $Version 不一致。"
+    }
 
     $phase = '编译统一安装包'
     Write-Host "[$phase]"

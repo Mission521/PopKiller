@@ -46,7 +46,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <MinimumRequiredVersion>6.01</MinimumRequiredVersion>
-      <AdditionalDependencies>advapi32.lib;bcrypt.lib;comctl32.lib;comdlg32.lib;gdi32.lib;shell32.lib;user32.lib;winhttp.lib;wintrust.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>advapi32.lib;bcrypt.lib;comctl32.lib;comdlg32.lib;gdi32.lib;ole32.lib;shell32.lib;user32.lib;version.lib;winhttp.lib;wintrust.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
     <ResourceCompile>
       <AdditionalIncludeDirectories>$(MSBuildProjectDirectory)\..\winui;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
@@ -54,6 +54,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Main.cpp" />
+    <ClCompile Include="..\winui\AppUpdate.cpp" />
     <ClInclude Include="CommunityDownload.h" />
     <ClInclude Include="EmbeddedHeuristicML.h" />
     <ClInclude Include="EmbeddedModels.h" />
@@ -66,6 +67,12 @@
     <ResourceCompile Include="..\winui\winui.rc" />
     <Manifest Include="app.manifest" />
     <None Include="GenerateModels.py" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\installer\PopKiller.Update.vcxproj">
+      <Project>{6FA9E6BB-514E-478E-B09E-0B63489E4C8F}</Project>
+      <LinkLibraryDependencies>false</LinkLibraryDependencies>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="..\scripts\Version.targets" />
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />

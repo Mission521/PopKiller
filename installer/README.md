@@ -49,7 +49,7 @@ bash scripts/release.sh -v
 pwsh -File installer\New-Setup.ps1
 ```
 
-默认读取 `x64\Release\winui\winui.exe` 和 `x64\Release\win7\winui.exe`。可用 `-AppOutput`、`-Win7AppOutput`、`-OutputDir`、`-Version`、`-SetupName` 和 `-Iscc` 覆盖默认值。打包脚本过滤运行期和调试文件，补入 WinUI 运行时文件及默认模型，并在新包编译成功后替换输出目录里的同名安装包。
+默认读取 `x64\Release\winui\winui.exe` 与 `x64\Release\win7\` 中的 `winui.exe` 和 `PopKiller.Update.exe`。可用 `-AppOutput`、`-Win7AppOutput`、`-OutputDir`、`-Version`、`-SetupName` 和 `-Iscc` 覆盖默认值。打包脚本过滤运行期和调试文件，补入 WinUI 运行时文件及默认模型，并在新包编译成功后替换输出目录里的同名安装包。
 
 ## 生成的安装包特性
 
@@ -61,6 +61,7 @@ pwsh -File installer\New-Setup.ps1
 - 安装目录授予 `Users` 修改权限（程序需要写 `rules.json` / 日志 / 模型）。
 - WinUI 版随包携带 **VC++ 运行时**（app-local），Win7 版使用静态链接。
 - **升级**。同 `AppId` 直接覆盖安装，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。
+- **程序内更新**。两版共用同一个静态链接的更新助手。程序校验发布附件的大小、SHA-256 和 EXE 版本，随后由助手请求提权并静默覆盖原安装。此模式保留当前用户的开机自启状态。UAC 取消、安装失败和需要重启 Windows 的状态会在下次打开设置时显示。
 - **降级保护**：`[Code] InitializeSetup` 读取卸载项 `PopKiller_is1` 的 `DisplayVersion`，比当前包新时提示并中止。
 - **旧 MSI 检测**：发现 `HKLM\Software\PopKiller` 标记（MSI 安装遗留）时提示先卸载旧 MSI。
 - **卸载清理**：
@@ -77,6 +78,15 @@ python win7\TestModels.py
 ```
 
 用同一份安装 EXE 在干净的 Windows 7 SP1 x64、Windows 10 1809 x64 和 Windows 11 x64 上验证安装、离线启动、标题栏及任务栏图标、开机自启、覆盖升级保留数据和卸载。用无 SP1 的 Win7、32 位系统和 Windows 8.1 验证安装被拒绝。Win7 另验证组合规则、白名单优先级、窗口拾取、启发式、游戏模式、托盘气泡和日志，以及 HTTPS 成功、离线和校验失败时的社区规则行为。
+
+程序更新的版本选择可在 Developer PowerShell 中测试。给测试程序传入 GitHub Releases API 返回的 JSON 文件，可额外核对实际发布数据。
+
+```powershell
+cl /nologo /std:c++17 /EHsc tests\UpdateMetadataTests.cpp /Fe:$env:TEMP\PopKiller.UpdateMetadataTests.exe /Fo:$env:TEMP\PopKiller.UpdateMetadataTests.obj
+& "$env:TEMP\PopKiller.UpdateMetadataTests.exe"
+```
+
+发布前，用两版测试安装包验证手动更新和托盘自动更新。检查前台时自动安装会延后，以及离线、校验失败和取消 UAC 时仍可使用当前安装。覆盖后核对安装目录、规则、设置、日志、模型和开机自启状态。
 
 ## 从 MSI 迁移到 Inno Setup
 

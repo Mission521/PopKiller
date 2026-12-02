@@ -1,7 +1,7 @@
 # New-Setup.ps1 — 从已构建的 Release 输出生成 PopKiller 安装包（Inno Setup / 机器级 / 中文界面）
 #
 # 前置：
-#   1) 已构建：x64\Release\winui\winui.exe 和 x64\Release\win7\winui.exe 存在；
+#   1) 已构建 WinUI、Win7 和 Win7 输出目录中的 PopKiller.Update.exe；
 #   2) 已安装 Inno Setup 6.5+（含 ISCC.exe），并确保 installer\lang\ChineseSimplified.isl 存在。
 #
 # 用法（在仓库根或任意位置）：
@@ -43,6 +43,10 @@ if (-not (Test-Path -LiteralPath (Join-Path $AppOutput "winui.exe") -PathType Le
 if (-not (Test-Path -LiteralPath (Join-Path $Win7AppOutput "winui.exe") -PathType Leaf)) {
     throw "找不到 $Win7AppOutput\winui.exe，请先构建 Win7 Release|x64。"
 }
+$helper = Join-Path $Win7AppOutput 'PopKiller.Update.exe'
+if (-not (Test-Path -LiteralPath $helper -PathType Leaf) -or (Get-Item -LiteralPath $helper).Length -eq 0) {
+    throw "找不到可用的 $helper，请重新构建 Win7 Release|x64。"
+}
 if ((Resolve-Path -LiteralPath $AppOutput).Path -eq (Resolve-Path -LiteralPath $Win7AppOutput).Path) {
     throw "WinUI 与 Win7 构建输出必须来自不同目录。"
 }
@@ -67,6 +71,7 @@ try {
         Copy-Item -LiteralPath $item.FullName -Destination $stage -Recurse -Force
     }
     Copy-Item -LiteralPath (Join-Path $Win7AppOutput "winui.exe") -Destination $win7Stage
+    Copy-Item -LiteralPath $helper -Destination $win7Stage
 
     $stageModels = Join-Path $stage "StaticML"
     if (-not (Test-Path -LiteralPath $stageModels)) {

@@ -1,5 +1,6 @@
 ﻿#include "pch.h"
 #include "App.xaml.h"
+#include "AppUpdate.h"
 #include "MainWindow.xaml.h"
 #include "TrayIcon.h"
 #include "PopupBlocker.h"
@@ -173,6 +174,11 @@ namespace winrt::winui::implementation
 
     void App::OnLaunched([[maybe_unused]] LaunchActivatedEventArgs const& e)
     {
+        if (AppUpdate::InstallationInProgress())
+        {
+            Exit();
+            return;
+        }
         ExceptionLog::SetStage(L"app_activation");
         std::wstring action, exeParam;
         int argc = 0;
@@ -207,7 +213,7 @@ namespace winrt::winui::implementation
         {
             if (isToastActivation) {
                 std::wstring payload = action + L"|" + exeParam;
-                ActivateFirstInstance(&payload, action == L"log");
+                ActivateFirstInstance(&payload, action == L"log" || action == L"update");
             }
             else {
                 ActivateFirstInstance();
@@ -262,10 +268,11 @@ namespace winrt::winui::implementation
         if (isToastActivation) {
             std::wstring a = action, x = exeParam;
             window.DispatcherQueue().TryEnqueue([a, x]() {
-                if (a == L"log") {
+                if (a == L"log" || a == L"update") {
                     if (auto w = winrt::winui::implementation::App::window) {
                         if (auto mw = w.try_as<winui::MainWindow>()) {
-                            winrt::get_self<winrt::winui::implementation::MainWindow>(mw)->NavigateToTag(L"BlockLog");
+                            winrt::get_self<winrt::winui::implementation::MainWindow>(mw)
+                                ->NavigateToTag(a == L"log" ? L"BlockLog" : L"Settings");
                         }
                     }
                 }
@@ -315,12 +322,12 @@ namespace winrt::winui::implementation
 
                 w.Activate();
 
-                if (action == L"log")
+                if (action == L"log" || action == L"update")
                 {
                     if (auto mw = w.try_as<winrt::winui::MainWindow>())
                     {
                         winrt::get_self<winrt::winui::implementation::MainWindow>(mw)
-                            ->NavigateToTag(L"BlockLog");
+                            ->NavigateToTag(action == L"log" ? L"BlockLog" : L"Settings");
                     }
                 }
                 else if (action == L"whitelist" && !exe.empty())

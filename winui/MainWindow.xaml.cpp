@@ -5,6 +5,7 @@
 #include "SettingsPage.xaml.h"
 #include "PopupBlockerPage.xaml.h"
 #include "AppSettings.h"
+#include "AppUpdate.h"
 #include "WindowPicker.h"
 #include "BlockLogPage.xaml.h"
 #include "PopupBlocker.h"
@@ -82,14 +83,14 @@ namespace
                 std::wstring action = (sep == std::wstring::npos) ? payload : payload.substr(0, sep);
                 std::wstring exe = (sep == std::wstring::npos) ? std::wstring{} : payload.substr(sep + 1);
 
-                if (action == L"log")
+                if (action == L"log" || action == L"update")
                 {
                     if (auto window = winrt::winui::implementation::App::window)
                     {
                         if (auto mainWin = window.try_as<winui::MainWindow>())
                         {
                             winrt::get_self<winrt::winui::implementation::MainWindow>(mainWin)
-                                ->NavigateToTag(L"BlockLog");
+                                ->NavigateToTag(action == L"log" ? L"BlockLog" : L"Settings");
                         }
                     }
                 }
@@ -349,6 +350,28 @@ namespace winrt::winui::implementation
         {
             PopupBlocker::Start();
         }
+
+        AppUpdate::Start();
+        m_updateTimer = DispatcherQueue().CreateTimer();
+        m_updateTimer.Interval(std::chrono::milliseconds(500));
+        m_updateTimer.Tick([weakThis = get_weak()](auto const&, auto const&) {
+            auto self = weakThis.get();
+            if (!self) return;
+            bool inTray = TrayIcon::Visible && TrayIcon::Hwnd && !::IsWindowVisible(TrayIcon::Hwnd);
+            if (AppUpdate::Tick(inTray, [](std::wstring const& version) {
+                try
+                {
+                    std::wstring xml = L"<toast duration=\"short\" launch=\"action=update\"><visual>"
+                        L"<binding template=\"ToastGeneric\"><text>PopKiller 有新版本</text>"
+                        L"<text>可在设置中更新到 " + version + L"。</text></binding></visual></toast>";
+                    winrt::Microsoft::Windows::AppNotifications::AppNotification notification{ winrt::hstring(xml) };
+                    winrt::Microsoft::Windows::AppNotifications::AppNotificationManager::Default().Show(notification);
+                    return notification.Id() != 0;
+                }
+                catch (...) { return false; }
+            })) self->ExitApplication();
+        });
+        m_updateTimer.Start();
     }
 
     void MainWindow::BeginShutdown()
@@ -356,7 +379,9 @@ namespace winrt::winui::implementation
         // 退出链路口：在任何窗口/控件析构之前先立旗，再 join 引擎线程。
         // 幂等；ShuttingDown 一旦置位不再复位。
         if (PopupBlocker::ShuttingDown.exchange(true)) return;
+        if (m_updateTimer) m_updateTimer.Stop();
         PopupBlocker::Stop();
+        AppSettings::Flush();
     }
 
     void MainWindow::HandleCloseRequested(
@@ -452,6 +477,7 @@ namespace winrt::winui::implementation
     void MainWindow::ExitApplication()
     {
         m_forceClose = true;
+        BeginShutdown();
         Close();
     }
 

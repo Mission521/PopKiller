@@ -6,6 +6,7 @@
 #include <iterator>
 #include <sstream>
 #include "AppResources.h"
+#include "AppUpdate.h"
 #include "AutoStart.h"
 #include "CommunityDownload.h"
 #include "ExceptionLog.h"
@@ -29,7 +30,8 @@ namespace
         RuleSearch, RuleList, NewRule, EditRule, DeleteRule, ToggleRule, PickWindow, ImportRules, ExportRules,
         RestoreRules, LogSearch, LogFilter, LogList, ReloadLog, ClearLog, WhitelistProcess, LogDetails,
         AutoStartCheck, CloseBehavior, HeuristicMode, Threshold, SaveThreshold, ModelVersion,
-        ForceBlock, GameMode, DetailedLog, LogContent, Notification, MachineLearning, CommunityRules
+        ForceBlock, GameMode, DetailedLog, LogContent, Notification, MachineLearning, CommunityRules,
+        UpdateVersion, UpdateStatus, UpdateResult, UpdateCheck, UpdateApply, UpdateAuto
     };
 
     constexpr wchar_t BlockerSection[] = L"Blocker";
@@ -109,6 +111,8 @@ namespace
             TrayIcon::KeepVisible = true;
             TrayIcon::OnExitRequested = [this] { ::DestroyWindow(window); };
             TrayIcon::OnBalloonClicked = [this] { SelectPage(Log); };
+            TrayIcon::OnUpdateBalloonClicked = [this] { SelectPage(Settings); };
+            AppUpdate::Start();
             Blocker::BlockOccurredCallback = [this](std::wstring const& exe, std::wstring const& title, int) {
                 if (!Blocker::ToastNotify) return;
                 auto now = ::GetTickCount64();
@@ -231,6 +235,9 @@ namespace
             case WhitelistProcess: AddLogProcessToWhitelist(); break;
             case LogDetails: ShowLogDetails(); break;
             case SaveThreshold: SaveHeuristicThreshold(); break;
+            case UpdateCheck: AppUpdate::CheckNow(); RefreshUpdate(); break;
+            case UpdateApply: AppUpdate::UpdateNow(); RefreshUpdate(); break;
+            case UpdateAuto: AppUpdate::SetAutomatic(IsChecked(id)); RefreshUpdate(); break;
             case AutoStartCheck:
                 if (!(IsChecked(id) ? AutoStart::EnableAutoStart() : AutoStart::DisableAutoStart()))
                     Inform(L"无法修改开机自启设置。");
@@ -243,6 +250,15 @@ namespace
 
         void Tick()
         {
+            if (AppUpdate::Tick(TrayIcon::Visible && !::IsWindowVisible(window), [](auto const& version) {
+                return TrayIcon::Notify(L"PopKiller 有新版本", L"可在设置中更新到 " + version + L"。", true);
+                }))
+            {
+                ::DestroyWindow(window);
+                return;
+            }
+            if (TabCtrl_GetCurSel(Get(Tabs)) == Settings) RefreshUpdate();
+
             auto now = ::GetTickCount64();
             if (now - lastLogMaintenance >= 60000)
             {
@@ -307,6 +323,7 @@ namespace
             WindowPicker::Cancel();
             TrayIcon::OnExitRequested = nullptr;
             TrayIcon::OnBalloonClicked = nullptr;
+            TrayIcon::OnUpdateBalloonClicked = nullptr;
             TrayIcon::Remove();
         }
 
@@ -464,6 +481,12 @@ namespace
             Button(Settings, L"应用阈值", SaveThreshold, 182, 277, 106);
             Label(Settings, (std::wstring(L"内置模型 ") + EmbeddedModels::Version +
                 L" · 随安装包更新").c_str(), ModelVersion, 16, 321, -16);
+            Label(Settings, L"", UpdateVersion, 16, 350, 245);
+            Button(Settings, L"检查更新", UpdateCheck, 16, 375, 100);
+            Button(Settings, L"立即更新", UpdateApply, 126, 375, 105);
+            Button(Settings, L"托盘后台自动更新", UpdateAuto, 245, 375, 174, BS_AUTOCHECKBOX);
+            Label(Settings, L"", UpdateStatus, 16, 409, -16, 38);
+            Label(Settings, L"", UpdateResult, 16, 450, -16, 38);
         }
 
         bool Enabled() const { return AppSettings::ReadInt(BlockerSection, L"Enabled", 0) == 1; }
@@ -496,6 +519,20 @@ namespace
                 std::clamp(AppSettings::ReadInt(L"UI", L"CloseBehavior", 0), 0, 2), 0);
             ::SendMessageW(Get(HeuristicMode), CB_SETCURSEL, std::clamp(Blocker::HeuristicMode.load(), 0, 2), 0);
             SetText(Threshold, std::to_wstring(Blocker::HeuristicThreshold.load()));
+            RefreshUpdate();
+        }
+
+        void RefreshUpdate()
+        {
+            auto view = AppUpdate::GetView();
+            SetText(UpdateVersion, L"当前版本 " + view.version);
+            SetText(UpdateStatus, view.status);
+            SetText(UpdateResult, view.result);
+            SetText(UpdateApply, view.action);
+            ::EnableWindow(Get(UpdateCheck), view.canCheck);
+            ::EnableWindow(Get(UpdateApply), view.canUpdate);
+            ::EnableWindow(Get(UpdateAuto), view.installed);
+            SetChecked(UpdateAuto, view.automatic);
         }
 
         void SetPreference(Setting const& setting, bool on)
@@ -818,7 +855,7 @@ namespace
         case WM_GETMINMAXINFO:
         {
             auto* bounds = reinterpret_cast<MINMAXINFO*>(lparam);
-            bounds->ptMinTrackSize = { app->Scale(615), app->Scale(465) };
+            bounds->ptMinTrackSize = { app->Scale(615), app->Scale(535) };
             return 0;
         }
         case WM_NOTIFY: if (app->Notify(*reinterpret_cast<NMHDR const*>(lparam))) return 0; break;
@@ -864,6 +901,7 @@ namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
 {
+    if (AppUpdate::InstallationInProgress()) return 0;
     ExceptionLog::Install();
     ExceptionLog::SetStage(L"app_setup");
     bool autostart = LaunchedAtStartup();

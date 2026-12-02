@@ -17,10 +17,16 @@
     <Midl Include="MainWindow.idl" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="AppUpdate.cpp" />
     <ClCompile Include="pch.cpp" />
     <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AppUpdate.h" />
+    <ClInclude Include="ReleaseDownload.h" />
+    <ClInclude Include="UpdateFiles.h" />
+    <ClInclude Include="UpdateMetadata.h" />
+    <ClInclude Include="WinHttpSupport.h" />
     <ClInclude Include="pch.h" />
     <ClInclude Include="AppResources.h" />
     <ClInclude Include="Win32Support.h" />

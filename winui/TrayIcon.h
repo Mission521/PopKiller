@@ -30,6 +30,8 @@ namespace TrayIcon
     inline std::function<void()> OnRestoreFromTray;
     inline std::function<void()> OnExitRequested;
     inline std::function<void()> OnBalloonClicked;
+    inline std::function<void()> OnUpdateBalloonClicked;
+    inline bool UpdateBalloon = false;
 
     inline HICON GetIcon()
     {
@@ -165,10 +167,10 @@ namespace TrayIcon
         Visible = ::Shell_NotifyIconW(NIM_ADD, &nid) != FALSE;
     }
 
-    inline void Notify(std::wstring const& title, std::wstring const& text)
+    inline bool Notify(std::wstring const& title, std::wstring const& text, bool update = false)
     {
         Add();
-        if (!Visible) return;
+        if (!Visible) return false;
 
         NOTIFYICONDATAW nid{};
         nid.cbSize = sizeof(nid);
@@ -178,7 +180,9 @@ namespace TrayIcon
         nid.dwInfoFlags = NIIF_INFO;
         wcsncpy_s(nid.szInfoTitle, title.c_str(), _TRUNCATE);
         wcsncpy_s(nid.szInfo, text.c_str(), _TRUNCATE);
-        ::Shell_NotifyIconW(NIM_MODIFY, &nid);
+        if (!::Shell_NotifyIconW(NIM_MODIFY, &nid)) return false;
+        UpdateBalloon = update;
+        return true;
     }
 
     inline void Remove()
@@ -242,10 +246,14 @@ namespace TrayIcon
             {
                 Restore();
             }
-            else if (ev == NIN_BALLOONUSERCLICK && OnBalloonClicked)
+            else if (ev == NIN_BALLOONUSERCLICK)
             {
-                Restore();
-                OnBalloonClicked();
+                auto const& clicked = UpdateBalloon ? OnUpdateBalloonClicked : OnBalloonClicked;
+                if (clicked)
+                {
+                    Restore();
+                    clicked();
+                }
             }
             else if (ev == WM_RBUTTONUP)
             {

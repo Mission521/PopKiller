@@ -39,6 +39,16 @@ namespace winrt::winui::implementation
         void ToastNotifyToggle_Toggled(winrt::Windows::Foundation::IInspectable const& sender,
             winrt::Microsoft::UI::Xaml::RoutedEventArgs const& e);
 
+        void UpdateCheckButton_Click(winrt::Windows::Foundation::IInspectable const&,
+            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void UpdateApplyButton_Click(winrt::Windows::Foundation::IInspectable const&,
+            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void UpdateAutoToggle_Toggled(winrt::Windows::Foundation::IInspectable const&,
+            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void RefreshUpdate();
+        winrt::Microsoft::UI::Dispatching::DispatcherQueueTimer m_updateViewTimer{ nullptr };
+        bool m_refreshingUpdate{ false };
+
         void CheckModelButton_Click(winrt::Windows::Foundation::IInspectable const& sender,
             winrt::Microsoft::UI::Xaml::RoutedEventArgs const& args);
         void RefreshModelVersion();
