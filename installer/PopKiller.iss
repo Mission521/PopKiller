@@ -92,6 +92,11 @@ Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Che
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
 Source: "{#StageDir}\StaticML\*"; DestDir: "{app}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
 
+Source: "{#SourcePath}\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}\..\third_party\licenses\NlohmannJson-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "{#SourcePath}\..\third_party\licenses\*.txt"; DestDir: "{app}\licenses"; Excludes: "NlohmannJson-LICENSE.txt,WindowsSDK-BuildTools-NOTICE.txt"; Flags: ignoreversion; Check: UseWinUIPayload
+
 [Dirs]
 ; 程序在自身目录写 rules.json / 日志 / 模型缓存，需要普通用户可写
 Name: "{app}"; Permissions: users-modify

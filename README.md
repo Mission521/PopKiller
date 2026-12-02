@@ -420,6 +420,8 @@
 
 ### 第三方依赖
 
+完整的依赖清单与许可文件见[第三方组件许可声明](THIRD_PARTY_NOTICES.md)。
+
 - [nlohmann/json](https://github.com/nlohmann/json) — JSON 解析（已包含在 `vendor/` 目录）
 - [Microsoft.ML.OnnxRuntime](https://www.nuget.org/packages/Microsoft.ML.OnnxRuntime) — ONNX 模型推理引擎（NuGet 自动还原，用于机器学习识别）
 - Windows App SDK — WinUI 3 框架（NuGet 自动还原）
@@ -453,6 +455,8 @@ PopKiller/
 ├── community_rules_sha256_updata.bat  # 一键更新 SHA256 脚本
 ├── README.md                     # 项目说明
 ├── LICENSE.txt                   # MIT 许可证
+├── THIRD_PARTY_NOTICES.md        # 第三方组件许可声明
+├── third_party/licenses/         # 第三方许可文本
 ├── VERSION                       # 默认程序与安装包版本
 ├── winui.slnx                    # Visual Studio 解决方案
 ├── win7/                         # Win32 兼容版、内置模型生成及验证
@@ -497,7 +501,7 @@ PopKiller/
     ├── AutoStart.h                 # 开机自启动管理
     ├── WindowPicker.h              # 窗口拾取器
     ├── TrayIcon.h                  # 系统托盘
-    ├── CrashHandler.h              # 崩溃转储与全局异常处理
+    ├── ExceptionLog.h              # 本地异常日志
     ├── AppSettings.h               # 配置读写（ini）
     ├── AppTheme.h                  # 主题与标题栏（含原生菜单深色模式）
     ├── winui.rc                    # 两版共用的 Windows 程序版本资源
@@ -567,6 +571,7 @@ PopKiller/
 
 [MIT License](LICENSE.txt)
 
+安装目录中的 `THIRD_PARTY_NOTICES.md` 和 `licenses/` 收录了对应版本的第三方许可。
 
 ## Contributors ✨
 

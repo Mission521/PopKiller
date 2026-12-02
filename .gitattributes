@@ -64,3 +64,6 @@
 
 community_rules.json binary
 community_rules_sha256 binary
+
+# Preserve the upstream third-party license texts verbatim.
+third_party/licenses/*.txt -text -whitespace
