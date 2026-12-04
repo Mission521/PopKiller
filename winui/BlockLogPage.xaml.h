@@ -12,7 +12,7 @@ namespace winrt::winui::implementation
     struct LogGroup {
         std::wstring exe, title, cls;
         std::wstring content;      // 弹窗正文（开启「记录弹窗内容」时才有）
-        std::wstring action, ev, reason;
+        std::wstring action, ev, reason, result;
         int count = 0;
         std::wstring firstTime, lastTime;
         std::wstring lastRaw;
@@ -88,7 +88,7 @@ namespace winrt::winui::implementation
         winrt::Microsoft::UI::Xaml::Controls::StackPanel BuildSubRow(std::wstring const& raw);
         winrt::Microsoft::UI::Xaml::Controls::Grid BuildDetailRow(std::wstring const& label, std::wstring const& value);
         winrt::Microsoft::UI::Xaml::Media::SolidColorBrush ResBrush(wchar_t const* key);
-        std::wstring ActionSentence(std::wstring const& action) const;
+        std::wstring ActionSentence(LogGroup const& g) const;
         std::wstring ReasonLabel(std::wstring const& reason) const;
         std::wstring CalloutText(LogGroup const& g) const;
         std::wstring HintText(LogGroup const& g) const;

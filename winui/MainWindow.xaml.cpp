@@ -273,7 +273,7 @@ namespace winrt::winui::implementation
             }
         }
 
-        PopupBlocker::BlockOccurredCallback = [](std::wstring const& exe, std::wstring const& title, int matchResult) {
+        PopupBlocker::BlockOccurredCallback = [](std::wstring const& exe, std::wstring const& title, int matchResult, PopupBlocker::BlockEffect effect) {
             if (!PopupBlocker::ToastNotify) return;
 
             // 节流：全局最快 3s 一条、同一进程 60s 一条，避免弹窗风暴刷屏
@@ -291,7 +291,8 @@ namespace winrt::winui::implementation
             }
 
             try {
-                std::wstring toastTitle = (matchResult == 2) ? L"已拦截黑名单弹窗" : L"拦截弹窗";
+                std::wstring toastTitle = effect == PopupBlocker::BlockEffect::Closed ? L"已关闭" : L"已隐藏";
+                toastTitle += matchResult == PopupBlocker::kFlagBlack ? L"黑名单弹窗" : L"弹窗";
                 std::wstring actionsXml;
 
                 if (matchResult == 2) {

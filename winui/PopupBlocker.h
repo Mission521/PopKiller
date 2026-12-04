@@ -212,7 +212,8 @@ namespace PopupBlocker
     inline std::atomic<bool> MLHeuristic{ false };
     inline std::atomic<bool> LogContent{ false };   // 把弹窗正文写进日志（默认关，读取带超时）
 
-    inline std::function<void(std::wstring const& exeName, std::wstring const& windowTitle, int matchResult)> BlockOccurredCallback;
+    enum class BlockEffect { Closed, Hidden };
+    inline std::function<void(std::wstring const&, std::wstring const&, int, BlockEffect)> BlockOccurredCallback;
 
     inline long long NowMs()
     {
@@ -1055,35 +1056,37 @@ namespace PopupBlocker
             return v;
         }
 
-        inline void WriteEventLog(HWND hwnd, DWORD idEvent, EventVerdict const& v)
+        struct WindowSnapshot {
+            HWND hwnd{};
+            DWORD pid{}, tid{};
+            std::wstring cls, title, exe;
+        };
+
+        inline WindowSnapshot CaptureWindow(HWND hwnd)
+        {
+            WindowSnapshot w{};
+            w.hwnd = hwnd;
+            w.tid = ::GetWindowThreadProcessId(hwnd, &w.pid);
+            w.cls = GetClass(hwnd);
+            w.title = GetTitle(hwnd);
+            w.exe = GetProcessName(hwnd);
+            return w;
+        }
+
+        inline bool SameWindow(WindowSnapshot const& w)
+        {
+            DWORD pid{};
+            auto tid = ::GetWindowThreadProcessId(w.hwnd, &pid);
+            return tid && tid == w.tid && pid == w.pid && !w.cls.empty() && GetClass(w.hwnd) == w.cls;
+        }
+
+        inline void WriteEventLog(WindowSnapshot const& w, DWORD idEvent, EventVerdict const& v)
         {
             std::wstring logMsg = L"action=" + v.action +
                 L" | ev=" + (idEvent == EVENT_OBJECT_SHOW ? L"SHOW" : L"FG") +
                 L" | reason=" + v.reason;
             if (!v.detail.empty()) logMsg += L" | " + v.detail;
-            logMsg += L" | title=" + GetTitle(hwnd) +
-                L" | class=" + GetClass(hwnd) + L" | exe=" + GetProcessName(hwnd);
-            Log(logMsg);
-        }
-
-        // 隐藏与关闭拆开：拦截时需要在「已隐藏、尚未销毁」的窗口上读一次正文
-        inline void HideWindow(HWND hwnd)
-        {
-            // 同步隐藏（不依赖目标线程消息循环）
-            ::SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
-                SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-
-        inline void RequestCloseWindow(HWND hwnd)
-        {
-            ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        }
-
-        inline void EnforceBlock(HWND hwnd)
-        {
-            // 先同步隐藏（不依赖目标线程消息循环），再请求关闭
-            HideWindow(hwnd);
-            RequestCloseWindow(hwnd);
+            Log(logMsg + L" | title=" + w.title + L" | class=" + w.cls + L" | exe=" + w.exe);
         }
 
         // 目标窗口进程是否刚创建（默认 5 秒内）
@@ -1101,25 +1104,6 @@ namespace PopupBlocker
             now.LowPart = nowFt.dwLowDateTime; now.HighPart = nowFt.dwHighDateTime;
             if (now.QuadPart <= cre) return false;
             return ((now.QuadPart - cre) / kFiletimeTicksPerMs) <= withinMs;
-        }
-
-        // 焦点窃取：阻止置顶 + 关闭并隐藏
-        inline void EnforceFocusSteal(HWND hwnd)
-        {
-            // 去置顶 + 同步隐藏（一步完成），再请求关闭
-            ::SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW);
-            ::PostMessageW(hwnd, WM_CLOSE, 0, 0);
-        }
-
-        inline EventVerdict MakeFocusStealVerdict()
-        {
-            EventVerdict v;
-            v.reason = L"focus_steal";
-            v.action = L"block";
-            v.shouldBlock = true;
-            v.shouldLog = true;
-            return v;
         }
 
         inline HWND LastFullscreenHwnd = nullptr;   // 抢前台前记录的全屏前台窗口（用于事后把前台还回去）
@@ -1192,6 +1176,141 @@ namespace PopupBlocker
             }
         }
 
+        inline bool EngineActive() { return Running && !Paused && !ShuttingDown; }
+
+        inline bool IsFocusSteal(HWND hwnd)
+        {
+            return GameMode && InFullscreenGame() && hwnd != LastFullscreenHwnd &&
+                !IsInfraWindow(hwnd) && IsNewlyCreated(hwnd) && Match(hwnd) != kFlagWhite;
+        }
+
+        // 待确认窗口和定时器只由 WinEvent 消息线程访问。
+        struct PendingBlock {
+            WindowSnapshot window;
+            EventVerdict verdict;
+            DWORD event, eventTime, previousForeground;
+            ULONGLONG nextCheck, deadline;
+            unsigned retries{}, hiddenSamples{};
+            DWORD hideError{}, closeError{};
+            bool accepted{};
+        };
+
+        inline thread_local std::map<HWND, PendingBlock> PendingBlocks;
+        inline thread_local UINT_PTR VerificationTimer{};
+        inline constexpr UINT CheckIntervalMs = 250;
+        inline constexpr UINT ConfirmationMs = 1000;
+
+        inline void RequestBlock(PendingBlock& p)
+        {
+            if (!EngineActive() || !SameWindow(p.window)) return;
+            bool game = p.verdict.reason == L"focus_steal";
+            UINT flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_HIDEWINDOW | SWP_ASYNCWINDOWPOS;
+            if (!game) flags |= SWP_NOZORDER;
+            ::SetLastError(ERROR_SUCCESS);
+            if (::SetWindowPos(p.window.hwnd, game ? HWND_NOTOPMOST : nullptr, 0, 0, 0, 0, flags))
+                p.accepted = true;
+            else
+                p.hideError = ::GetLastError();
+
+            if (!EngineActive() || !SameWindow(p.window)) return;
+            ::SetLastError(ERROR_SUCCESS);
+            if (::PostMessageW(p.window.hwnd, WM_CLOSE, 0, 0))
+                p.accepted = true;
+            else
+                p.closeError = ::GetLastError();
+        }
+
+        inline void BeginBlock(WindowSnapshot window, EventVerdict verdict, DWORD event,
+            DWORD eventTime, DWORD previousForeground)
+        {
+            auto now = ::GetTickCount64();
+            HWND hwnd = window.hwnd;
+            auto [it, inserted] = PendingBlocks.try_emplace(hwnd, PendingBlock{ std::move(window),
+                std::move(verdict), event, eventTime, previousForeground, now + CheckIntervalMs, now + ConfirmationMs });
+            if (!inserted) return;
+            auto& p = it->second;
+            if (!VerificationTimer)
+                VerificationTimer = ::SetTimer(nullptr, 0, 50, nullptr);
+            if (!VerificationTimer) {
+                DWORD error = ::GetLastError();
+                p.verdict.action = L"failed";
+                p.verdict.detail += L" | result=无法复查 | timer_error=" + std::to_wstring(error);
+                WriteEventLog(p.window, event, p.verdict);
+                PendingBlocks.erase(it);
+                return;
+            }
+            RequestBlock(p);
+        }
+
+        inline bool MayRetry(PendingBlock const& p)
+        {
+            HWND hwnd = p.window.hwnd;
+            if (!EngineActive() || !SameWindow(p.window) ||
+                !PassEventFilter(hwnd, OBJID_WINDOW, CHILDID_SELF) || IsTrustedPickerHost(hwnd)) return false;
+            if (p.verdict.reason == L"focus_steal") return IsFocusSteal(hwnd);
+            auto current = EvaluateWindow(hwnd, p.eventTime, p.previousForeground);
+            return current.shouldBlock && current.matchResult == p.verdict.matchResult;
+        }
+
+        // 每次拦截只报告一次。两次不可见采样之间至少相隔一个检查周期。
+        inline bool CheckBlock(PendingBlock& p, ULONGLONG now)
+        {
+            if (!EngineActive()) return true;
+            if (now < p.nextCheck) return false;
+            p.nextCheck = now + CheckIntervalMs;
+            HWND hwnd = p.window.hwnd;
+            bool gone = !::IsWindow(hwnd);
+            bool same = !gone && SameWindow(p.window);
+            bool visible = same && ::IsWindowVisible(hwnd);
+            bool cancelled = !gone && !same;
+            if (same && Match(hwnd) == kFlagWhite) cancelled = true;
+            if (!cancelled && visible && !p.retries &&
+                p.hideError != ERROR_ACCESS_DENIED && p.closeError != ERROR_ACCESS_DENIED) {
+                if (MayRetry(p)) {
+                    ++p.retries;
+                    p.deadline = (std::max)(p.deadline, now + 2 * CheckIntervalMs);
+                    RequestBlock(p);
+                    p.hiddenSamples = 0;
+                    return false;
+                }
+                cancelled = true;
+            }
+            if (same && !cancelled) {
+                p.hiddenSamples = visible ? 0 : p.hiddenSamples + 1;
+                if (now < p.deadline) return false;
+            }
+            bool confirmed = p.accepted && !cancelled && (gone || p.hiddenSamples >= 2);
+            auto effect = gone ? BlockEffect::Closed : BlockEffect::Hidden;
+            auto& v = p.verdict;
+            v.action = confirmed ? L"block" : cancelled ? L"monitor" : L"failed";
+            const wchar_t* result = cancelled ? L"已停止复查" : !confirmed ? L"拦截未生效" :
+                gone ? L"已关闭" : L"已隐藏";
+            wchar_t handle[32]{};
+            swprintf_s(handle, L"%p", static_cast<void*>(hwnd));
+            v.detail += L" | result=" + std::wstring(result) + L" | hwnd=" + handle +
+                L" | pid=" + std::to_wstring(p.window.pid) + L" | tid=" + std::to_wstring(p.window.tid) +
+                L" | retries=" + std::to_wstring(p.retries);
+            if (p.hideError) v.detail += L" | hide_error=" + std::to_wstring(p.hideError);
+            if (p.closeError) v.detail += L" | close_error=" + std::to_wstring(p.closeError);
+            WriteEventLog(p.window, p.event, v);
+            if (confirmed && EngineActive() && v.reason != L"focus_steal")
+                SafeInvoke(BlockOccurredCallback, p.window.exe, p.window.title, v.matchResult, effect);
+            return true;
+        }
+
+        inline void CheckPendingBlocks()
+        {
+            auto now = ::GetTickCount64();
+            for (auto it = PendingBlocks.begin(); it != PendingBlocks.end(); ) {
+                if (CheckBlock(it->second, now)) it = PendingBlocks.erase(it);
+                else ++it;
+            }
+            if (PendingBlocks.empty() && VerificationTimer) {
+                ::KillTimer(nullptr, VerificationTimer);
+                VerificationTimer = 0;
+            }
+        }
+
         inline DWORD WINAPI ThreadMain(LPVOID) {
             // 先强制建立本线程消息队列，再通知就绪：保证 Stop() 的
             // PostThreadMessageW(WM_QUIT) 不会因队列尚未建立而静默丢失。
@@ -1207,6 +1326,10 @@ namespace PopupBlocker
             UpdateFullscreenState();
 
             while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
+                if (msg.message == WM_TIMER && VerificationTimer && msg.wParam == VerificationTimer) {
+                    CheckPendingBlocks();
+                    continue;
+                }
                 if (msg.message == WM_TIMER && msg.wParam == fsTimer) {
                     // 游戏模式关闭时降到 5s 一次，减少无意义的 SHQueryUserNotificationState 调用
                     static ULONGLONG lastFsPoll = 0;
@@ -1216,6 +1339,8 @@ namespace PopupBlocker
                 }
                 ::TranslateMessage(&msg); ::DispatchMessageW(&msg);
             }
+            if (VerificationTimer) ::KillTimer(nullptr, VerificationTimer);
+            PendingBlocks.clear();
             if (fsTimer) ::KillTimer(nullptr, fsTimer);
             if (HookShow) ::UnhookWinEvent(HookShow); if (HookFg) ::UnhookWinEvent(HookFg);
             HookShow = HookFg = nullptr; return 0;
@@ -1225,7 +1350,7 @@ namespace PopupBlocker
     inline void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD idEvent, HWND hwnd,
         LONG idObject, LONG idChild, DWORD, DWORD idEventTime)
     {
-        if (ShuttingDown.load()) return;   // 退出链路早退守卫：关闭中不再评估/拦截
+        if (!detail::EngineActive()) return;
         if (!detail::PassEventFilter(hwnd, idObject, idChild)) return;
         if (detail::IsTrustedPickerHost(hwnd)) return;   // 系统选择器宿主：过滤且不记日志
 
@@ -1251,47 +1376,44 @@ namespace PopupBlocker
         }
 
         // 记录/取用“上一个前台进程”：用于“弹窗是否与刚在前台的进程同进程”特征
-        DWORD thisPid = 0; ::GetWindowThreadProcessId(hwnd, &thisPid);
+        DWORD thisPid = 0;
+        DWORD ownerThread = ::GetWindowThreadProcessId(hwnd, &thisPid);
         DWORD prevFgPid = detail::LastForegroundPid.load();
         if (idEvent == EVENT_SYSTEM_FOREGROUND) detail::LastForegroundPid.store(thisPid);
+
+        if (auto pending = detail::PendingBlocks.find(hwnd); pending != detail::PendingBlocks.end()) {
+            if (detail::SameWindow(pending->second.window)) {
+                pending->second.hiddenSamples = 0;
+                return;
+            }
+            detail::PendingBlocks.erase(pending);
+        }
 
         // 全屏游戏期间：仅当拦截引擎运行时，刚创建、非白名单的进程抢夺前台/新建可见顶层窗
         // → 焦点窃取，直接拦截（静默，不弹通知）。SHOW 分支抢在激活前隐藏，降低游戏退出全屏概率；
         // 拦截后尝试把前台还给游戏。
-        if (Running.load()
-            && GameMode
-            && InFullscreenGame()
-            && (idEvent == EVENT_SYSTEM_FOREGROUND || idEvent == EVENT_OBJECT_SHOW)
-            && !detail::IsInfraWindow(hwnd)
-            && detail::Match(hwnd) != kFlagWhite
-            && detail::IsNewlyCreated(hwnd)
-            && hwnd != detail::LastFullscreenHwnd)
-        {
-            detail::EventVerdict fs = detail::MakeFocusStealVerdict();
-            detail::WriteEventLog(hwnd, idEvent, fs);
-            detail::EnforceFocusSteal(hwnd);
-            detail::RestoreFullscreenForeground();
+        bool game = detail::IsFocusSteal(hwnd);
+        detail::EventVerdict v;
+        if (game) {
+            v.reason = L"focus_steal";
+            v.shouldBlock = true;
+        } else {
+            v = detail::EvaluateWindow(hwnd, idEventTime, prevFgPid);
+        }
+        if (!v.shouldLog && !v.shouldBlock) return;
+        auto target = detail::CaptureWindow(hwnd);
+        if (!target.tid || target.pid != thisPid || target.tid != ownerThread) return;
+        if (!v.shouldBlock) {
+            detail::WriteEventLog(target, idEvent, v);
             return;
         }
-
-        detail::EventVerdict v = detail::EvaluateWindow(hwnd, idEventTime, prevFgPid);
-        if (v.shouldBlock) {
-            // 趁窗口仍在显示、内容已渲染时读一次正文：隐藏之后部分窗口的 UIA 树/子控件文本会失效，
-            // 那时再读多半是空的。读取有硬超时上限，失败记 content=none 便于排查。
-            if (LogContent) {
-                auto content = WindowText::Read(hwnd);
-                v.detail += content.empty() ? L" content=none" : (L" content=" + content);
-            }
-            detail::HideWindow(hwnd);
+        if (!game && LogContent) {
+            auto content = WindowText::Read(hwnd);
+            v.detail += content.empty() ? L" content=none" : (L" content=" + content);
         }
-        if (v.shouldLog) detail::WriteEventLog(hwnd, idEvent, v);
-        if (v.shouldBlock) {
-            detail::RequestCloseWindow(hwnd);
-
-            if (!ShuttingDown.load()) {
-                SafeInvoke(BlockOccurredCallback, detail::GetProcessName(hwnd), detail::GetTitle(hwnd), v.matchResult);
-            }
-        }
+        if (!detail::SameWindow(target) || !::IsWindowVisible(hwnd) || detail::Match(hwnd) == kFlagWhite) return;
+        detail::BeginBlock(std::move(target), std::move(v), idEvent, idEventTime, prevFgPid);
+        if (game) detail::RestoreFullscreenForeground();
     }
 
     inline void Start()

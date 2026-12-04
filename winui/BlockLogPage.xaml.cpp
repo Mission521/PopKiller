@@ -108,6 +108,8 @@ namespace
     {
         ReplaceAll(s, L"action=monitor", L"动作=监控");
         ReplaceAll(s, L"action=allow", L"动作=放行");
+        ReplaceAll(s, L"action=failed", L"动作=拦截未生效");
+        ReplaceAll(s, L"result=", L"结果=");
         ReplaceAll(s, L"action=block", L"动作=拦截");
         ReplaceAll(s, L"ev=SHOW", L"事件=出现");
         ReplaceAll(s, L"ev=FG", L"事件=焦点");
@@ -257,6 +259,7 @@ namespace winrt::winui::implementation
     std::wstring BlockLogPage::ExtractKey(std::wstring const& raw, LogGroup& g)
     {
         g.action = ExtractVal(raw, L"action");
+        g.result = ExtractVal(raw, L"result");
         g.ev = ExtractVal(raw, L"ev");
         g.reason = ExtractVal(raw, L"reason");
         g.exe = ExtractVal(raw, L"exe");
@@ -287,7 +290,7 @@ namespace winrt::winui::implementation
         g.lastTime = (timeStr.size() >= 19) ? timeStr : L"—";
         if (g.firstTime.empty()) g.firstTime = g.lastTime;
 
-        return g.action + L"|" + g.reason + L"|" + g.exe + L"|" + g.title;
+        return g.action + L"|" + g.result + L"|" + g.reason + L"|" + g.exe + L"|" + g.title;
     }
 
     void BlockLogPage::SetLabelIcon(Controls::FontIcon const& icon, std::wstring const& raw)
@@ -455,8 +458,11 @@ namespace winrt::winui::implementation
         return Resources().Lookup(box_value(hstring(key))).as<Media::SolidColorBrush>();
     }
 
-    std::wstring BlockLogPage::ActionSentence(std::wstring const& action) const
+    std::wstring BlockLogPage::ActionSentence(LogGroup const& g) const
     {
+        if (!g.result.empty()) return g.result;
+        auto const& action = g.action;
+        if (action == L"failed") return L"拦截未生效";
         if (action == L"block") return L"已拦截弹窗";
         if (action == L"allow") return L"已放行";
         return L"已监控（未处理）";
@@ -474,6 +480,8 @@ namespace winrt::winui::implementation
 
     std::wstring BlockLogPage::CalloutText(LogGroup const& g) const
     {
+        if (g.action == L"failed") return L"未能确认窗口已关闭或隐藏，可展开事件记录查看复查结果。";
+        if (!g.result.empty()) return L"复查结果：" + g.result;
         if (g.action == L"allow" || g.reason == L"whitelist") return L"命中白名单规则，已放行该窗口。";
         if (g.action != L"block") {
             if (g.reason.rfind(L"heuristic", 0) == 0) return L"启发式评分未达阈值，仅记录、未处理。";
@@ -487,6 +495,8 @@ namespace winrt::winui::implementation
 
     std::wstring BlockLogPage::HintText(LogGroup const& g) const
     {
+        if (g.action == L"failed") return L"可用「选取窗口」核对仍可见窗口的进程和类名。";
+        if (g.result == L"已停止复查") return L"目标窗口或拦截条件已变化。";
         if (g.action == L"allow") return L"白名单优先于黑名单；如需拦截该窗口，请先移除对应的白名单规则。";
         if (g.action == L"block") return L"若该窗口不应被关闭，可在卡片上右键将它加入白名单。";
         return L"当前仅记录、未做处理；开启「启发式拦截」后超阈值的窗口会被自动关闭。";
@@ -561,13 +571,13 @@ namespace winrt::winui::implementation
 
         bool block = (g.action == L"block");
         bool allow = (g.action == L"allow");
-        ui.actionIcon.Glyph(block ? L"\xE72E" : allow ? L"\xE73E" : L"\xE7B3");
-        ui.actionIcon.Foreground(block ? BrushBad() : allow ? BrushOk() : BrushDim());
+        ui.actionIcon.Glyph(g.action == L"failed" ? L"\xE7BA" : block ? L"\xE72E" : allow ? L"\xE73E" : L"\xE7B3");
+        ui.actionIcon.Foreground((block || g.action == L"failed") ? BrushBad() : allow ? BrushOk() : BrushDim());
 
         // 标题优先显示窗口标题，没有标题时退化为进程名，再没有才用动作句
-        ui.titleText.Text(!g.title.empty() ? g.title : (!g.exe.empty() ? g.exe : ActionSentence(g.action)));
+        ui.titleText.Text(!g.title.empty() ? g.title : (!g.exe.empty() ? g.exe : ActionSentence(g)));
 
-        std::wstring sub = ActionSentence(g.action);
+        std::wstring sub = ActionSentence(g);
         if (!g.lastTime.empty()) sub += L" · " + g.lastTime;
         if (!g.exe.empty() && !g.title.empty()) sub += L" · " + g.exe;
         if (g.count > 1) sub += L" · 共 " + std::to_wstring(g.count) + L" 次";
@@ -772,6 +782,7 @@ namespace winrt::winui::implementation
         }
 
         // 结果维度
+        if (filterTag == L"action_failed" && g.action != L"failed") return false;
         if (filterTag == L"action_block"   && g.action != L"block")   return false;
         if (filterTag == L"action_allow"   && g.action != L"allow")   return false;
         if (filterTag == L"action_monitor" && g.action != L"monitor") return false;

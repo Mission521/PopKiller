@@ -84,7 +84,7 @@
 | `EnabledChangedCallback` | `std::function<void()>` | 拦截状态变更回调 |
 | `CommunityRulesFetchCallback` | `std::function<void(bool, std::wstring)>` | 社区规则拉取完成回调 |
 | `CommunityFetching` | `std::atomic<bool>` | 社区规则正在拉取（防止重复请求） |
-| `BlockOccurredCallback` | `std::function<void(exeName, windowTitle, matchResult)>` | 拦截发生回调（用于 Toast 通知） |
+| `BlockOccurredCallback` | `std::function<void(exeName, windowTitle, matchResult, blockEffect)>` | 确认窗口关闭或持续隐藏后用于通知 |
 
 ### ⚠️ 重要：写规则只经 MutateRules
 
@@ -133,7 +133,7 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `ResumeNow()` | 无 | `void` | 立即恢复拦截（取消暂停） |
 | `InFullscreenGame()` | 无 | `bool` | 只读全屏缓存；缓存由工作线程刷新（游戏模式开启时 1s、关闭时 5s 一次 `SHQueryUserNotificationState`，**且**前台窗口须铺满屏幕，见 `ForegroundCoversMonitor`），避免 out-of-context 回调读到弹窗切换后的前台状态 |
 | `ForegroundCoversMonitor()` | 无 | `bool` | 前台窗口矩形须 ≥ 所在显示器 95%×95%，用于剔除启动画面、繁忙态、演示模式等 `QUNS_*` 误报 |
-| `WinEventProc(hook, event, hwnd, idObject, idChild, thread, time)` | 事件参数 | `void` | 入口：过滤 →（引擎运行且游戏模式下全屏时：`EVENT_OBJECT_SHOW`/`EVENT_SYSTEM_FOREGROUND` 的新建非白名单顶层窗 → 隐藏并尝试恢复前台）→ 评估 → 执行 → 日志 → 通知（Toast 投递 UI 线程发送） |
+| `WinEventProc(hook, event, hwnd, idObject, idChild, thread, time)` | 事件参数 | `void` | 过滤并评估目标窗口，发起拦截并等待定时复查。游戏模式尝试恢复全屏窗口的焦点 |
 
 ### detail 命名空间
 
@@ -151,15 +151,10 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `IsInfraWindow(hwnd)` | 句柄 | `bool` | 基础设施窗口判定（类名命中 `IsInfraClass`、崩溃报告对话框、覆盖层进程或尺寸为 0）；焦点窃取分支用它跳过拖影/提示/IME/系统遮罩/GameBar/RTSS |
 | `IsOverlayProcess(exe)` | 小写 exe 名 | `bool` | 游戏覆盖层进程：`gamebar*`、`rtss.exe`、`rtsshooksloader*` —— 全屏游戏时其新建窗口不算焦点窃取 |
 | `EvaluateWindow(hwnd, idEventTime)` | 句柄、事件时间 | `EventVerdict` | 综合评估：规则匹配+启发式+ML+raw |
-| `WriteEventLog(hwnd, idEvent, v)` | 句柄、事件、评估结果 | `void` | 写日志（含启发式明细+raw+ml） |
-| `HideWindow(hwnd)` | 句柄 | `void` | 同步隐藏（`SetWindowPos` + `SWP_HIDEWINDOW`，不等目标消息循环） |
-| `RequestCloseWindow(hwnd)` | 句柄 | `void` | 投递 `WM_CLOSE`，不等待目标处理 |
-| `EnforceBlock(hwnd)` | 句柄 | `void` | 隐藏 + 请求关闭；拦截路径改为拆开调用，以便在隐藏后、销毁前读一次正文 |
-| `IsNewlyCreated(hwnd, withinMs)` | 句柄、阈值(默认 5000ms) | `bool` | 进程创建时间是否在阈值内（走 `GetProcInfo` 缓存） |
-| `EnforceFocusSteal(hwnd)` | 句柄 | `void` | 焦点窃取：去置顶 + 同步隐藏（同一次 `SetWindowPos`）+ `WM_CLOSE` |
-| `MakeFocusStealVerdict()` | 无 | `EventVerdict` | 构造 `reason=focus_steal`、`action=block` 的评估结果 |
+| `WriteEventLog(window, idEvent, v)` | 窗口快照、事件、评估结果 | `void` | 写日志（含启发式明细+raw+ml） |
+| `BeginBlock` | 窗口快照、判定、事件信息 | `void` | 发起隐藏与关闭，保存窗口身份及系统错误 |
+| `CheckPendingBlocks()` | 无 | `void` | 定时复查，仍可见时按当前规则最多重试一次。窗口已销毁或连续两次不可见后报告结果 |
 | `ThreadMain(lp)` | 无 | `DWORD` | 挂 SHOW/FOREGROUND 双钩子 + 消息循环 |
-| `WinEventProc(hook, event, hwnd, idObject, idChild, thread, time)` | 事件参数 | `void` | 入口：过滤→（全屏游戏且非基础设施窗口的焦点窃取分支）→评估→（拦截时先隐藏，开启「记录弹窗内容」则读一次正文）→日志→关闭→通知（Toast 投递 UI 线程发送） |
 
 输出结构：`EventVerdict{ action, reason, detail, shouldBlock, shouldLog, matchResult }`。
 

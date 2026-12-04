@@ -113,13 +113,14 @@ namespace
             TrayIcon::OnBalloonClicked = [this] { SelectPage(Log); };
             TrayIcon::OnUpdateBalloonClicked = [this] { SelectPage(Settings); };
             AppUpdate::Start();
-            Blocker::BlockOccurredCallback = [this](std::wstring const& exe, std::wstring const& title, int) {
+            Blocker::BlockOccurredCallback = [this](std::wstring const& exe, std::wstring const& title, int, Blocker::BlockEffect effect) {
                 if (!Blocker::ToastNotify) return;
                 auto now = ::GetTickCount64();
                 std::lock_guard lock(notificationMutex);
                 if (now - lastNotification < 3000 && lastNotification != 0) return;
                 lastNotification = now;
-                notificationText = exe + (title.empty() ? L"" : L" · " + title);
+                notificationText = effect == Blocker::BlockEffect::Closed ? L"已关闭弹窗 · " : L"已隐藏弹窗 · ";
+                notificationText += exe + (title.empty() ? L"" : L" · " + title);
                 ::PostMessageW(window, ShowNotification, 0, 0);
             };
 
@@ -342,7 +343,7 @@ namespace
                 std::lock_guard lock(notificationMutex);
                 text.swap(notificationText);
             }
-            if (!text.empty()) TrayIcon::Notify(L"PopKiller 已拦截弹窗", text);
+            if (!text.empty()) TrayIcon::Notify(L"PopKiller", text);
         }
 
     private:
@@ -452,7 +453,7 @@ namespace
         {
             Label(Log, L"搜索日志", 0, 16, 54, 75);
             Add(Log, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, LogSearch, 94, 50, -16, 25, WS_EX_CLIENTEDGE);
-            Combo(Log, { L"全部记录", L"仅拦截", L"仅放行", L"仅监控" }, LogFilter, 16, 87, 112);
+            Combo(Log, { L"全部记录", L"仅拦截", L"仅放行", L"仅监控", L"拦截未生效" }, LogFilter, 16, 87, 112);
             Button(Log, L"刷新", ReloadLog, 134, 87, 65);
             Button(Log, L"查看详情", LogDetails, 205, 87, 83);
             Button(Log, L"进程加入白名单", WhitelistProcess, 294, 87, 131);
@@ -795,7 +796,7 @@ namespace
             visibleLog = std::move(rows);
             ::SendMessageW(list, WM_SETREDRAW, FALSE, 0);
             ListView_DeleteAllItems(list);
-            constexpr wchar_t const* labels[]{ L"事件", L"拦截", L"放行", L"监控" };
+            constexpr wchar_t const* labels[]{ L"事件", L"拦截", L"放行", L"监控", L"拦截未生效" };
             int index = 0;
             for (auto const& row : visibleLog)
             {
@@ -803,7 +804,13 @@ namespace
                 auto begin = row.line.rfind(L" | title=", end);
                 std::wstring title = begin == std::wstring::npos || end == std::wstring::npos ?
                     L"" : row.line.substr(begin + 9, end - begin - 9);
-                InsertRow(list, index++, { row.line.substr(0, 19), labels[LogAction(row.line)], row.exe, title });
+                auto action = LogAction(row.line);
+                const wchar_t* label = labels[action];
+                if (action == 1) {
+                    if (row.line.find(L" | result=已关闭 |") != std::wstring::npos) label = L"已关闭";
+                    else if (row.line.find(L" | result=已隐藏 |") != std::wstring::npos) label = L"已隐藏";
+                }
+                InsertRow(list, index++, { row.line.substr(0, 19), label, row.exe, title });
             }
             ::SendMessageW(list, WM_SETREDRAW, TRUE, 0);
             ::InvalidateRect(list, nullptr, TRUE);
@@ -811,6 +818,7 @@ namespace
 
         static int LogAction(std::wstring const& line)
         {
+            if (line.compare(20, 13, L"action=failed") == 0) return 4;
             if (line.compare(20, 12, L"action=block") == 0) return 1;
             if (line.compare(20, 12, L"action=allow") == 0) return 2;
             if (line.compare(20, 14, L"action=monitor") == 0) return 3;
