@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "Win32Support.h"
+#include <atomic>
 #include <string>
 #include <vector>
 #include "RuleTypes.h"
@@ -32,19 +33,26 @@ namespace PopupBlocker
         return wstr;
     }
 
-    inline bool ReadFileToUtf8String(std::wstring const& p, std::string& out, DWORD share = FILE_SHARE_READ) {
+    inline bool ReadFileToUtf8String(std::wstring const& p, std::string& out, DWORD share = FILE_SHARE_READ,
+        DWORD* error = nullptr) {
         HANDLE hf = ::CreateFileW(p.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
-        if (hf == INVALID_HANDLE_VALUE) return false;
+        if (hf == INVALID_HANDLE_VALUE) {
+            if (error) *error = ::GetLastError();
+            return false;
+        }
         LARGE_INTEGER sz{};
-        if (!::GetFileSizeEx(hf, &sz) || sz.QuadPart < 0 || sz.QuadPart > 0x7FFFFFFF) {
+        BOOL sizeOk = ::GetFileSizeEx(hf, &sz);
+        if (!sizeOk || sz.QuadPart < 0 || sz.QuadPart > 0x7FFFFFFF) {
+            if (error) *error = sizeOk ? ERROR_FILE_TOO_LARGE : ::GetLastError();
             ::CloseHandle(hf);
             return false;
         }
         if (sz.QuadPart == 0) { ::CloseHandle(hf); out.clear(); return true; }
         std::vector<char> buffer(static_cast<size_t>(sz.QuadPart));
         DWORD rd{};
-        if (!::ReadFile(hf, buffer.data(), static_cast<DWORD>(buffer.size()), &rd, nullptr) || rd == 0 ||
-            (!(share & FILE_SHARE_WRITE) && rd != buffer.size())) {
+        BOOL readOk = ::ReadFile(hf, buffer.data(), static_cast<DWORD>(buffer.size()), &rd, nullptr);
+        if (!readOk || rd == 0 || (!(share & FILE_SHARE_WRITE) && rd != buffer.size())) {
+            if (error) *error = readOk ? ERROR_HANDLE_EOF : ::GetLastError();
             ::CloseHandle(hf); return false;
         }
         ::CloseHandle(hf);
@@ -57,7 +65,7 @@ namespace PopupBlocker
         return true;
     }
 
-    inline bool WriteUtf8StringToFile(std::wstring const& p, std::string const& text) {
+    inline bool WriteUtf8StringToFile(std::wstring const& p, std::string const& text, bool replace = true) {
         std::wstring tmp = p + L".tmp." + std::to_wstring(::GetCurrentThreadId());
         HANDLE hf = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
         if (hf == INVALID_HANDLE_VALUE) return false;
@@ -66,7 +74,7 @@ namespace PopupBlocker
             wr == text.size() && ::FlushFileBuffers(hf);
         ::CloseHandle(hf);
         if (!ok) { ::DeleteFileW(tmp.c_str()); return false; }
-        if (!::MoveFileExW(tmp.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        if (!::MoveFileExW(tmp.c_str(), p.c_str(), replace ? MOVEFILE_REPLACE_EXISTING : 0)) {
             ::DeleteFileW(tmp.c_str());
             return false;
         }
@@ -164,59 +172,68 @@ namespace PopupBlocker
         return !c.pattern.empty();
     }
 
+    inline bool ParseRuleList(nlohmann::json const& j, std::vector<Rule>& out, bool requireAll)
+    {
+        if (!j.contains("rules") || !j["rules"].is_array()) return false;
+        for (auto const& item : j["rules"]) {
+            Rule r;
+            r.isWhitelist = item.value("list", "B") == "W";
+            r.fromCommunity = item.value("source", "") == "community";
+            r.enabled = item.value("enabled", true);
+            if (item.contains("conditions") && item["conditions"].is_array()) {
+                for (auto const& cj : item["conditions"]) {
+                    RuleCondition c;
+                    if (ParseRuleConditionJson(cj, c)) r.conditions.push_back(std::move(c));
+                    else if (requireAll) return false;
+                }
+            }
+            else {
+                if (requireAll && item.contains("conditions")) return false;
+                RuleCondition c;
+                if (ParseRuleConditionJson(item, c)) r.conditions.push_back(std::move(c));
+            }
+            if (!r.conditions.empty()) out.push_back(std::move(r));
+            else if (requireAll) return false;
+        }
+        return true;
+    }
+
     inline bool ParseRulesFromJsonString(std::string const& utf8_text, std::vector<Rule>& out)
     {
-        if (utf8_text.empty()) return false;
-        try {
-            auto j = nlohmann::json::parse(utf8_text);
-            if (!j.contains("rules") || !j["rules"].is_array()) return false;
-
-            for (auto& item : j["rules"]) {
-                Rule r;
-                r.isWhitelist = item.value("list", "B") == "W";
-                r.fromCommunity = item.value("source", "") == "community";
-                // 旧文件无此字段 → 默认启用
-                r.enabled = item.value("enabled", true);
-
-                if (item.contains("conditions") && item["conditions"].is_array()) {
-                    for (auto& cj : item["conditions"]) {
-                        RuleCondition c;
-                        if (ParseRuleConditionJson(cj, c)) r.conditions.push_back(std::move(c));
-                    }
-                }
-                else {
-                    RuleCondition c;
-                    if (ParseRuleConditionJson(item, c)) r.conditions.push_back(std::move(c));
-                }
-                if (!r.conditions.empty()) out.push_back(std::move(r));
-            }
-            return true;
-        }
-        catch (...) { return false; }
+        try { return ParseRuleList(nlohmann::json::parse(utf8_text), out, false); }
+        catch (nlohmann::json::exception const&) { return false; }
     }
 
-    // 解析失败时把损坏的 rules.json 备份为 .bak，避免后续保存静默覆盖导致规则永久丢失
-    inline void BackupCorruptRules()
-    {
-        std::wstring src = RulesPath();
-        ::CopyFileW(src.c_str(), (src + L".bak").c_str(), FALSE);
-    }
+    enum class RuleFileStatus { Valid, Missing, Invalid, ReadError };
 
-    inline bool LoadRulesJson(std::vector<Rule>& out, std::vector<std::wstring>& removedOut)
+    struct RuleFile
     {
-        std::string utf8_text;
-        if (!ReadFileToUtf8String(RulesPath(), utf8_text)) return false;
-        if (utf8_text.empty()) return false;
-        try {
-            auto j = nlohmann::json::parse(utf8_text);
-            if (!ParseRulesFromJsonString(utf8_text, out)) { BackupCorruptRules(); return false; }
-            if (j.contains("communityRemoved") && j["communityRemoved"].is_array()) {
-                for (auto& s : j["communityRemoved"])
-                    removedOut.push_back(Utf8ToWString(s.get<std::string>()));
-            }
-            return true;
+        RuleFileStatus status = RuleFileStatus::Invalid;
+        DWORD error{};
+        std::string text;
+        std::vector<Rule> rules;
+        std::vector<std::wstring> removed;
+    };
+
+    inline RuleFile ReadRuleFile(std::wstring const& path)
+    {
+        RuleFile file;
+        if (!ReadFileToUtf8String(path, file.text, FILE_SHARE_READ, &file.error)) {
+            file.status = file.error == ERROR_FILE_NOT_FOUND || file.error == ERROR_PATH_NOT_FOUND
+                ? RuleFileStatus::Missing : RuleFileStatus::ReadError;
+            return file;
         }
-        catch (...) { BackupCorruptRules(); return false; }
+        try {
+            auto j = nlohmann::json::parse(file.text);
+            if (!ParseRuleList(j, file.rules, true)) return file;
+            if (auto removed = j.find("communityRemoved"); removed != j.end()) {
+                if (!removed->is_array()) return file;
+                for (auto const& item : *removed) file.removed.push_back(Utf8ToWString(item.get<std::string>()));
+            }
+            file.status = RuleFileStatus::Valid;
+        }
+        catch (nlohmann::json::exception const&) {}
+        return file;
     }
 
     inline std::string SerializeRules(std::vector<Rule> const& rules, std::vector<std::wstring> const& removed)
@@ -265,17 +282,53 @@ namespace PopupBlocker
         return WriteUtf8StringToFile(RulesPath(), SerializeRules(rules, removed));
     }
 
-    inline void EnsureDefaultRules()
+    // 仅发布完整解析的快照。尝试恢复时不改动 .bak，坏文件另存后才替换主文件。
+    inline std::wstring LoadRulesJson(std::wstring const& path, std::vector<Rule>& out,
+        std::vector<std::wstring>& removedOut, bool allowDefaults)
     {
-        if (::GetFileAttributesW(RulesPath().c_str()) != INVALID_FILE_ATTRIBUTES) return;
+        auto file = ReadRuleFile(path);
+        if (file.status == RuleFileStatus::ReadError)
+            return L"无法读取 rules.json（Windows 错误 " + std::to_wstring(file.error) + L"）。";
 
-        std::vector<Rule> rules;
-        for (auto d : { L"B:exe:contains:flashcenter.exe", L"B:exe:contains:minipage.exe",
-                        L"B:title:contains:\u70ED\u70B9",
-                        L"W:exe:contains:explorer.exe" }) {
-            Rule r;
-            if (ParseRuleLine(d, r)) rules.push_back(r);
+        if (file.status != RuleFileStatus::Valid) {
+            auto backup = ReadRuleFile(path + L".bak");
+            if (backup.status == RuleFileStatus::Valid) {
+                const bool replacing = file.status == RuleFileStatus::Invalid;
+                if (replacing) {
+                    FILETIME now{};
+                    ::GetSystemTimeAsFileTime(&now);
+                    ULARGE_INTEGER ticks{};
+                    ticks.LowPart = now.dwLowDateTime;
+                    ticks.HighPart = now.dwHighDateTime;
+                    static std::atomic<unsigned> sequence{};
+                    auto preserved = path + L".corrupt-" + std::to_wstring(ticks.QuadPart) +
+                        L"-" + std::to_wstring(::GetCurrentProcessId()) +
+                        L"-" + std::to_wstring(sequence.fetch_add(1, std::memory_order_relaxed));
+                    if (!::CopyFileW(path.c_str(), preserved.c_str(), TRUE))
+                        return L"无法保留损坏的 rules.json（Windows 错误 " + std::to_wstring(::GetLastError()) + L"），已停止恢复。";
+                }
+                if (!WriteUtf8StringToFile(path, backup.text, replacing))
+                    return L"无法从 rules.json.bak 恢复规则。";
+                file = std::move(backup);
+            }
+            else if (allowDefaults && file.status == RuleFileStatus::Missing && backup.status == RuleFileStatus::Missing) {
+                for (auto d : { L"B:exe:contains:flashcenter.exe", L"B:exe:contains:minipage.exe",
+                                L"B:title:contains:\u70ED\u70B9", L"W:exe:contains:explorer.exe" }) {
+                    Rule rule;
+                    if (ParseRuleLine(d, rule)) file.rules.push_back(std::move(rule));
+                }
+                if (!WriteUtf8StringToFile(path, SerializeRules(file.rules, {}), false))
+                    return L"无法创建 rules.json。";
+            }
+            else if (backup.status == RuleFileStatus::ReadError)
+                return L"无法读取 rules.json.bak（Windows 错误 " + std::to_wstring(backup.error) + L"）。";
+            else
+                return file.status == RuleFileStatus::Missing
+                    ? L"找不到 rules.json 或有效备份。"
+                    : L"rules.json 已损坏或为空，且没有有效备份。";
         }
-        SaveRulesJson(rules, {});
+        out = std::move(file.rules);
+        removedOut = std::move(file.removed);
+        return {};
     }
 }

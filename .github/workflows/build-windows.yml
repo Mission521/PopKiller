@@ -55,7 +55,7 @@ jobs:
           "installer=$installer" >> $env:GITHUB_OUTPUT
           "installer-name=$(Split-Path -Leaf $installer)" >> $env:GITHUB_OUTPUT
 
-      - name: Test popup closure and visibility confirmation
+      - name: Test popup confirmation and rule storage
         shell: cmd
         run: |
           for /f "usebackq delims=" %%v in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%v"
@@ -64,6 +64,11 @@ jobs:
           cl /nologo /std:c++17 /EHsc /utf-8 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DPOPKILLER_WIN7 /D_WIN32_WINNT=0x0601 /Iwinui /Iwin7 /Ix64\Release\win7-intermediate tests\BlockConfirmationTests.cpp /Fo"%RUNNER_TEMP%\BlockConfirmationTests.obj" /Fe"%RUNNER_TEMP%\BlockConfirmationTests.exe" /link user32.lib advapi32.lib gdi32.lib shell32.lib ole32.lib
           if errorlevel 1 exit /b 1
           "%RUNNER_TEMP%\BlockConfirmationTests.exe"
+          if errorlevel 1 exit /b 1
+          mkdir "%RUNNER_TEMP%\PopKillerRuleTests"
+          cl /nologo /std:c++17 /EHsc /utf-8 /MT /DUNICODE /D_UNICODE /DNOMINMAX /DPOPKILLER_WIN7 /D_WIN32_WINNT=0x0601 /Iwinui /Iwin7 /Ix64\Release\win7-intermediate tests\RuleStorageTests.cpp /Fo"%RUNNER_TEMP%\PopKillerRuleTests\RuleStorageTests.obj" /Fe"%RUNNER_TEMP%\PopKillerRuleTests\RuleStorageTests.exe" /link user32.lib advapi32.lib gdi32.lib shell32.lib ole32.lib
+          if errorlevel 1 exit /b 1
+          "%RUNNER_TEMP%\PopKillerRuleTests\RuleStorageTests.exe"
 
       - name: Upload unified installer
         id: upload

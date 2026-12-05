@@ -35,10 +35,9 @@
 | `WriteUtf8StringToFile(p, text)` | 路径、内容 | `bool` | 写 UTF-8 文件 |
 | `ParseRuleLine(line, r)` | 旧格式行、out | `bool` | 兼容旧 ini 格式单行解析 |
 | `ParseRulesFromJsonString(utf8_text, out)` | JSON 串、out | `bool` | 解析规则 JSON |
-| `LoadRulesJson(out, removedOut)` | rules out、removed out | `bool` | 从 `rules.json` 加载 |
+| `LoadRulesJson(path, out, removedOut, allowDefaults)` | 路径与规则输出 | `std::wstring` | 读取规则，必要时恢复有效备份。空字符串表示成功 |
 | `SerializeRules(rules, removed)` | 规则列表、墓碑列表 | `std::string` | 序列化为 JSON 串 |
 | `SaveRulesJson(rules, removed)` | 规则列表、墓碑列表 | `bool` | 写入 `rules.json` |
-| `EnsureDefaultRules()` | 无 | `void` | 首运行写默认规则（`Initialized` 标志） |
 
 ## LabelStorage.h（标注数据存储）
 

@@ -118,14 +118,15 @@ namespace winrt::winui::implementation
         int m_statusSeverity{ -1 };
         std::wstring m_statusTitle;
         std::wstring m_statusMessage;
-        bool m_statusHasAction{ false };
+        winrt::Microsoft::UI::Xaml::Controls::Button m_reloadRulesButton{ nullptr };
+        winrt::Microsoft::UI::Xaml::Controls::Button m_statusAction{ nullptr };
         bool m_statusValid{ false };
 
         winrt::Microsoft::UI::Xaml::DispatcherTimer m_searchTimer{ nullptr };
         std::wstring m_pendingSearch;
 
         void ApplyStatus(winrt::Microsoft::UI::Xaml::Controls::InfoBarSeverity severity,
-            std::wstring const& title, std::wstring const& message, bool showResume);
+            std::wstring const& title, std::wstring const& message, winrt::Microsoft::UI::Xaml::Controls::Button const& action);
         void SearchTimer_Tick(winrt::Windows::Foundation::IInspectable const& sender,
             winrt::Windows::Foundation::IInspectable const& e);
 

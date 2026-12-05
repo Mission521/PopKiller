@@ -60,7 +60,7 @@ pwsh -File installer\New-Setup.ps1
 - 开始菜单快捷方式固定创建。
 - 安装目录授予 `Users` 修改权限（程序需要写 `rules.json` / 日志 / 模型）。
 - WinUI 版随包携带 **VC++ 运行时**（app-local），Win7 版使用静态链接。
-- **升级**。同 `AppId` 直接覆盖安装，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。
+- **升级**。直接运行新版安装包，安装器校验现有安装目录。手动安装与程序内更新都在原目录覆盖，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。直接编译 Inno 脚本时也会排除用户规则、设置及标注。
 - **程序内更新**。两版共用同一个静态链接的更新助手。程序校验发布附件的大小、SHA-256 和 EXE 版本，随后由助手请求提权并静默覆盖原安装。此模式保留当前用户的开机自启状态。UAC 取消、安装失败和需要重启 Windows 的状态会在下次打开设置时显示。
 - **降级保护**：`[Code] InitializeSetup` 读取卸载项 `PopKiller_is1` 的 `DisplayVersion`，比当前包新时提示并中止。
 - **旧 MSI 检测**：发现 `HKLM\Software\PopKiller` 标记（MSI 安装遗留）时提示先卸载旧 MSI。

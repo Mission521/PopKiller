@@ -179,12 +179,8 @@ namespace winrt::winui::implementation
         }
 
         ExceptionLog::SetStage(L"window_content");
-        PopupBlocker::EnsureDefaultRules();
+        PopupBlocker::SyncFromSettings();
         bool blockerEnabled = AppSettings::ReadInt(L"Blocker", L"Enabled", 0) == 1;
-        if (blockerEnabled)
-        {
-            PopupBlocker::SyncFromSettings();
-        }
 
         auto menuItems = NavView().MenuItems();
         if (menuItems.Size() > 0)

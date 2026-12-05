@@ -107,7 +107,18 @@ namespace winrt::winui::implementation
         m_resumeButton.Content(winrt::box_value(L"立即恢复"));
         m_resumeButton.Click({ get_weak(), &PopupBlockerPage::ResumeButton_Click });
 
-        PopupBlocker::EnsureDefaultRules();
+        m_reloadRulesButton = Controls::Button();
+        m_reloadRulesButton.Content(winrt::box_value(L"重新读取规则"));
+        m_reloadRulesButton.Click([weakThis = get_weak()](auto&&, auto&&) {
+            if (auto self = weakThis.get()) {
+                PopupBlocker::ReloadRules();
+                self->ReloadRulesFromEngine();
+                self->RefreshStatus();
+                if (PopupBlocker::RuleLoadError().empty() && self->CommunityRulesToggle().IsOn() &&
+                    PopupBlocker::ShouldFetchCommunityRules())
+                    PopupBlocker::FetchCommunityRulesAsync();
+            }
+        });
 
         EnableToggle().IsOn(AppSettings::ReadInt(L"Blocker", L"Enabled", 0) == 1);
 
@@ -152,7 +163,7 @@ namespace winrt::winui::implementation
         CommunityRulesToggle().IsOn(AppSettings::ReadInt(L"Blocker", L"CommunityRulesEnabled", 1) == 1);
         m_initialized = true;
 
-        if (CommunityRulesToggle().IsOn()) {
+        if (CommunityRulesToggle().IsOn() && PopupBlocker::RuleLoadError().empty()) {
             // 只在从未成功或上次成功超过 12 小时后拉取，避免每次进入本页都请求 GitHub；
             // 失败不记时间，由「重试」按钮或下次进页面立即重试
             if (PopupBlocker::CommunityFetching.load()) {
@@ -718,13 +729,18 @@ namespace winrt::winui::implementation
         item.fromCommunity = false;
         PopupBlocker::Rule nr = ToEngineRule(item);
         bool added = false;
-        PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>&) {
+        bool saved = PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>&) {
             std::wstring k = PopupBlocker::RuleKey(nr);
             bool exists = std::any_of(rules.begin(), rules.end(),
                 [&](PopupBlocker::Rule const& e) { return PopupBlocker::RuleKey(e) == k; });
             if (!exists) { rules.push_back(nr); added = true; }
         });
 
+        if (!saved) {
+            PickInfo().Text(L"无法保存规则。");
+            PickInfo().Foreground(Media::SolidColorBrush(kWarnColor));
+            return;
+        }
         PopulateConditions(false, std::vector<ConditionItem>{ ConditionItem{} });
         ReloadRulesFromEngine();
 
@@ -845,8 +861,11 @@ namespace winrt::winui::implementation
 
         using namespace winrt::Microsoft::UI::Xaml::Controls;
 
-        if (!enabled) {
-            ApplyStatus(InfoBarSeverity::Informational, L"拦截已关闭", L"当前不会拦截任何弹窗。", false);
+        if (auto error = PopupBlocker::RuleLoadError(); !error.empty()) {
+            ApplyStatus(InfoBarSeverity::Warning, L"未能加载规则", error + L" 规则编辑和社区同步已暂停。", m_reloadRulesButton);
+        }
+        else if (!enabled) {
+            ApplyStatus(InfoBarSeverity::Informational, L"拦截已关闭", L"当前不会拦截任何弹窗。", nullptr);
         }
         else if (paused) {
             long long deadline = PopupBlocker::PauseDeadlineMs.load();
@@ -860,33 +879,33 @@ namespace winrt::winui::implementation
 
             std::wstring msg = L"将在 " + std::to_wstring(minutes) + L" 分 "
                 + std::to_wstring(seconds) + L" 秒后自动恢复拦截。";
-            ApplyStatus(InfoBarSeverity::Warning, L"拦截已暂停", msg, true);
+            ApplyStatus(InfoBarSeverity::Warning, L"拦截已暂停", msg, m_resumeButton);
         }
         else {
-            ApplyStatus(InfoBarSeverity::Success, L"拦截运行中", L"正在实时监控并拦截弹窗。", false);
+            ApplyStatus(InfoBarSeverity::Success, L"拦截运行中", L"正在实时监控并拦截弹窗。", nullptr);
         }
     }
 
     // 只在内容变化时写 InfoBar 属性（定时器 2Hz 调用，避免无意义的 UI 通知）
     void PopupBlockerPage::ApplyStatus(Controls::InfoBarSeverity severity,
-        std::wstring const& title, std::wstring const& message, bool showResume)
+        std::wstring const& title, std::wstring const& message, Controls::Button const& action)
     {
         int sev = static_cast<int>(severity);
         if (m_statusValid && sev == m_statusSeverity &&
             title == m_statusTitle && message == m_statusMessage &&
-            showResume == m_statusHasAction)
+            action == m_statusAction)
             return;
 
         m_statusSeverity = sev;
         m_statusTitle = title;
         m_statusMessage = message;
-        m_statusHasAction = showResume;
         m_statusValid = true;
+        m_statusAction = action;
 
         StatusInfoBar().Severity(severity);
         StatusInfoBar().Title(winrt::hstring(title));
         StatusInfoBar().Message(winrt::hstring(message));
-        StatusInfoBar().ActionButton(showResume ? m_resumeButton : nullptr);
+        StatusInfoBar().ActionButton(action);
     }
 
     void PopupBlockerPage::ResumeButton_Click(IInspectable const&, RoutedEventArgs const&)
@@ -1042,7 +1061,7 @@ namespace winrt::winui::implementation
         std::wstring conflictKey;
         if (conflict) conflictKey = PopupBlocker::RuleKey(ToEngineRule(m_rules[conflictReal]));
         PopupBlocker::Rule updated = ToEngineRule(updatedItem);
-        PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>& removed) {
+        bool saved = PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>& removed) {
             if (oldCommunity) removed.push_back(oldKey);
             auto it = std::find_if(rules.begin(), rules.end(),
                 [&](PopupBlocker::Rule const& r) { return PopupBlocker::RuleKey(r) == oldKey; });
@@ -1050,6 +1069,11 @@ namespace winrt::winui::implementation
             else rules.push_back(updated);
         });
 
+        if (!saved) {
+            PickInfo().Text(L"无法保存规则。");
+            PickInfo().Foreground(Media::SolidColorBrush(kWarnColor));
+            co_return;
+        }
         ReloadRulesFromEngine();
 
         if (conflict) {

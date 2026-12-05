@@ -31,7 +31,7 @@ namespace
         RestoreRules, LogSearch, LogFilter, LogList, ReloadLog, ClearLog, WhitelistProcess, LogDetails,
         AutoStartCheck, CloseBehavior, HeuristicMode, Threshold, SaveThreshold, ModelVersion,
         ForceBlock, GameMode, DetailedLog, LogContent, Notification, MachineLearning, CommunityRules,
-        UpdateVersion, UpdateStatus, UpdateResult, UpdateCheck, UpdateApply, UpdateAuto
+        UpdateVersion, UpdateStatus, UpdateResult, UpdateCheck, UpdateApply, UpdateAuto, RuleFileStatus, ReloadRuleFiles
     };
 
     constexpr wchar_t BlockerSection[] = L"Blocker";
@@ -161,7 +161,7 @@ namespace
             switch (page)
             {
             case Home: RefreshStatus(); break;
-            case Rules: RefreshRules(); break;
+            case Rules: Blocker::ReloadRules(); RefreshRules(); break;
             case Log: RefreshLog(); break;
             case Settings: RefreshSettings(); break;
             }
@@ -215,6 +215,11 @@ namespace
             case Toggle: TrayIcon::ToggleBlocker(); RefreshStatus(); break;
             case RetryCommunity: FetchCommunity(); break;
             case RestoreRules: RestoreCommunityRules(); break;
+            case ReloadRuleFiles:
+                if (Blocker::ReloadRules() && CommunityEnabled() && Blocker::ShouldFetchCommunityRules())
+                    FetchCommunity();
+                RefreshRules();
+                break;
             case NewRule: SaveRule({}); break;
             case EditRule: EditSelectedRule(); break;
             case DeleteRule: ChangeSelectedRule(true); break;
@@ -446,6 +451,8 @@ namespace
             Button(Rules, L"导入", ImportRules, 16, 122, 65);
             Button(Rules, L"导出", ExportRules, 87, 122, 65);
             Button(Rules, L"恢复社区规则", RestoreRules, 158, 122, 118);
+            Button(Rules, L"重新读取规则", ReloadRuleFiles, 282, 122, 128);
+            Label(Rules, L"", RuleFileStatus, 421, 86, -16, 65);
             List(Rules, RuleList, { { L"名单", 76 }, { L"状态", 63 }, { L"来源", 64 }, { L"匹配条件", 575 } }, 158);
         }
 
@@ -582,6 +589,10 @@ namespace
         void FetchCommunity()
         {
             if (!CommunityEnabled() || communityResult.valid()) return;
+            if (auto error = Blocker::RuleLoadError(); !error.empty()) {
+                SetCommunityStatus(error);
+                return;
+            }
             try
             {
                 // 下载线程只负责验证并返回字节。规则提交在窗口线程完成。
@@ -612,6 +623,9 @@ namespace
         {
             HWND list = Get(RuleList);
             if (!list) return;
+            auto error = Blocker::RuleLoadError();
+            SetText(RuleFileStatus, error.empty() ? L"" : error + L" 规则编辑和社区同步已暂停。");
+            ::ShowWindow(Get(ReloadRuleFiles), error.empty() ? SW_HIDE : SW_SHOW);
             auto query = Blocker::Lower(RuleEditor::Text(Get(RuleSearch)));
             int selected = ListView_GetNextItem(list, -1, LVNI_SELECTED);
             std::wstring selectionKey = selected >= 0 && static_cast<size_t>(selected) < visibleRules.size() ?

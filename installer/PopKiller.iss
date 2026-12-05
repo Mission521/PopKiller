@@ -90,7 +90,7 @@ Name: "autostart"; Description: "开机自动启动 PopKiller（后台静默运�
 [Files]
 Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseWin7Payload
 Source: "{#Win7StageDir}\PopKiller.Update.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,\PopKiller.Update.exe,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
+Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,\PopKiller.Update.exe,\rules.json,\rules.json.bak,\rules.json.corrupt-*,\winui.ini,\labels.json,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
 Source: "{#StageDir}\StaticML\*"; DestDir: "{app}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
 
 Source: "{#SourcePath}\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -123,6 +123,7 @@ Type: files; Name: "{app}\crashpad_handler.exe"
 ; 卸载时清理运行期文件（升级安装不会触发卸载，数据不受影响）
 Type: files; Name: "{app}\rules.json"
 Type: files; Name: "{app}\rules.json.bak"
+Type: files; Name: "{app}\rules.json.corrupt-*"
 Type: files; Name: "{app}\winui.ini"
 Type: files; Name: "{app}\blocklog.txt"
 Type: files; Name: "{app}\labels.json"
@@ -253,16 +254,39 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  marker, location, installedVersion: String;
+  marker, location, installedVersion, target: String;
+  Registered, SameDirectory, HasPreviousData: Boolean;
 begin
   Result := '';
-  if not ManagedUpdate then Exit;
-  if not RegQueryStringValue(HKLM, 'Software\{#AppName}', 'Installer', marker) or (marker <> 'Inno') or
-     not RegQueryStringValue(HKLM, CUninstKey, 'InstallLocation', location) or (location = '') or
+  Registered := RegQueryStringValue(HKLM, CUninstKey, 'InstallLocation', location) and
+    (location <> '');
+  SameDirectory := False;
+  HasPreviousData := False;
+  if Registered then
+  begin
+    location := RemoveBackslashUnlessRoot(ExpandFileName(location));
+    target := RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue));
+    SameDirectory := CompareText(target, location) = 0;
+    HasPreviousData := FileExists(AddBackslash(location) + '{#AppExe}') or
+      FileExists(AddBackslash(location) + 'rules.json') or
+      FileExists(AddBackslash(location) + 'rules.json.bak') or
+      FileExists(AddBackslash(location) + 'winui.ini') or
+      FileExists(AddBackslash(location) + 'labels.json');
+  end;
+
+  if HasPreviousData and not SameDirectory then
+  begin
+    Result := '请在原安装目录覆盖升级，以保留规则和设置：' + #13#10 + location;
+    Log(Result);
+    Exit;
+  end;
+
+  if ManagedUpdate and
+    (not Registered or not SameDirectory or
+     not RegQueryStringValue(HKLM, 'Software\{#AppName}', 'Installer', marker) or (marker <> 'Inno') or
      not RegQueryStringValue(HKLM, CUninstKey, 'DisplayVersion', installedVersion) or
      (CompareVer('{#AppVer}', installedVersion) <= 0) or
-     (CompareText(RemoveBackslashUnlessRoot(WizardDirValue), RemoveBackslashUnlessRoot(location)) <> 0) or
-     not FileExists(AddBackslash(location) + '{#AppExe}') then
+     not FileExists(AddBackslash(location) + '{#AppExe}')) then
     Result := '现有 PopKiller 安装已变更，未执行自动覆盖升级。';
 end;
 

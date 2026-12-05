@@ -396,13 +396,42 @@ namespace PopupBlocker
         return false;
     }
 
+    // 由 RulesMutex 保护，失败时保留内存中的最后一次有效快照。
+    inline bool RulesLoaded{};
+    inline std::wstring RulesLoadError;
+
+    inline std::wstring RuleLoadError()
+    {
+        std::lock_guard lock(RulesMutex);
+        return RulesLoadError;
+    }
+
+    inline bool ReloadRules()
+    {
+        std::lock_guard lock(RulesMutex);
+        std::vector<Rule> rules;
+        std::vector<std::wstring> removed;
+        RulesLoadError = LoadRulesJson(RulesPath(), rules, removed, !RulesLoaded);
+        if (!RulesLoadError.empty()) return false;
+
+        auto index = BuildRuleIndex(rules);
+        Rules = std::move(rules);
+        CommunityRemoved = std::move(removed);
+        RulesIndexView = std::move(index);
+        RulesLoaded = true;
+        return true;
+    }
+
     // 唯一允许改 Rules / CommunityRemoved 的入口：持锁内读-改-写 + 重建索引 + 落盘，
     // 保证 Rules 与 RulesIndexView 原子一致，避免各处锁外「读-改-写」互相覆盖。
     inline bool MutateRules(std::function<void(std::vector<Rule>&, std::vector<std::wstring>&)> mutate)
     {
         std::lock_guard<std::mutex> lock(RulesMutex);
-        auto rules = Rules;
-        auto removed = CommunityRemoved;
+        if (!RulesLoaded || !RulesLoadError.empty()) return false;
+        std::vector<Rule> rules;
+        std::vector<std::wstring> removed;
+        RulesLoadError = LoadRulesJson(RulesPath(), rules, removed, false);
+        if (!RulesLoadError.empty()) return false;
         mutate(rules, removed);
         auto index = BuildRuleIndex(rules);
         if (!SaveRulesJson(rules, removed)) return false;
@@ -470,19 +499,7 @@ namespace PopupBlocker
     inline void SyncFromSettings()
     {
         ReadPreferences();
-        std::lock_guard<std::mutex> lock(RulesMutex);
-        EnsureDefaultRules();
-        std::vector<Rule> rules;
-        std::vector<std::wstring> removed;
-        // 读取失败（文件损坏/被占用）时保留内存里的现状，绝不拿空列表覆盖并落盘：
-        // 否则一次读取失败就会把本地规则连同已合并的社区规则一起清掉。
-        if (LoadRulesJson(rules, removed))
-        {
-            auto index = BuildRuleIndex(rules);
-            Rules = std::move(rules);
-            CommunityRemoved = std::move(removed);
-            RulesIndexView = std::move(index);
-        }
+        ReloadRules();
     }
 
     inline std::wstring ParseExpectedSha(std::string const& text)
@@ -532,6 +549,8 @@ namespace PopupBlocker
     // 网络层校验原始响应的 SHA-256 后，统一在锁内合并规则和墓碑。
     inline bool MergeCommunityRules(std::string const& body, std::wstring& message)
     {
+        message = RuleLoadError();
+        if (!message.empty()) return false;
         std::vector<Rule> fetched;
         if (!ParseRulesFromJsonString(body, fetched)) {
             message = L"JSON 解析失败";
@@ -553,7 +572,8 @@ namespace PopupBlocker
                 }
             });
             if (!saved) {
-                message = L"无法保存 rules.json";
+                message = RuleLoadError();
+                if (message.empty()) message = L"无法保存 rules.json";
                 return false;
             }
         }
@@ -575,6 +595,10 @@ namespace PopupBlocker
     inline winrt::Windows::Foundation::IAsyncAction FetchCommunityRulesAsync()
     {
         using namespace winrt::Windows::Web::Http;
+        if (auto error = RuleLoadError(); !error.empty()) {
+            SafeInvoke(CommunityRulesFetchCallback, false, error);
+            co_return;
+        }
         if (CommunityFetching.exchange(true)) co_return;   // 已有请求在跑，直接复用那一次
         struct FetchGuard { ~FetchGuard() { CommunityFetching.store(false); } } guard;
         bool ok = false;

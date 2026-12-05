@@ -81,7 +81,7 @@ try {
     Write-Host "排除 pdb/lib/exp 与运行期文件"
     Get-ChildItem $stage -Recurse -File | Where-Object { $_.Extension -in @('.pdb','.lib','.exp','.dmp') } | Remove-Item -Force
     Get-ChildItem $stage -Force -File |
-        Where-Object { $_.Name -in @('rules.json','rules.json.bak','labels.json','winui.ini','blocklog.txt','notifydiag.txt') -or $_.Extension -eq '.log' } |
+        Where-Object { $_.Name -in @('rules.json','rules.json.bak','labels.json','winui.ini','blocklog.txt','notifydiag.txt') -or $_.Name -like 'rules.json.corrupt-*' -or $_.Extension -eq '.log' } |
         Remove-Item -Force
 
     Write-Host "只保留 zh-CN/en-US 语言资源"

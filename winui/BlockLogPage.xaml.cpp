@@ -1184,11 +1184,16 @@ namespace winrt::winui::implementation
 
         std::wstring k = PopupBlocker::RuleKey(r);
         bool exists = false;
-        PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>&) {
+        bool saved = PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>&) {
             exists = std::any_of(rules.begin(), rules.end(),
                 [&k](PopupBlocker::Rule const& e) { return PopupBlocker::RuleKey(e) == k; });
             if (!exists) rules.push_back(r);
         });
+        if (!saved) {
+            auto error = PopupBlocker::RuleLoadError();
+            MessageBoxW(nullptr, error.empty() ? L"无法保存规则。" : error.c_str(), L"提示", MB_OK | MB_ICONWARNING);
+            return;
+        }
         if (exists) { MessageBoxW(nullptr, L"相同规则已存在。", L"提示", MB_OK | MB_ICONINFORMATION); return; }
 
         MessageBoxW(nullptr, ((whitelist ? L"已添加白名单规则：进程 " : L"已添加黑名单规则：进程 ") + s.exe).c_str(),
