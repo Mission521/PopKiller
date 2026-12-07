@@ -2,14 +2,13 @@
 
 #include <shlobj.h>
 #include <winver.h>
-#include "Win32Support.h"
+#include "InstallLayout.h"
 #include "UpdateMetadata.h"
 #include "WinHttpSupport.h"
 
 namespace AppUpdate
 {
     inline constexpr wchar_t RegistryKey[] = L"Software\\PopKiller\\Updates";
-    inline constexpr wchar_t UninstallKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\PopKiller_is1";
     inline constexpr wchar_t HelperName[] = L"PopKiller.Update.exe";
     inline constexpr wchar_t PackageName[] = L"setup.exe";
     inline constexpr wchar_t UpdateMutex[] = L"Local\\PopKiller.Update";
@@ -81,13 +80,8 @@ namespace AppUpdate
 
     inline std::wstring InstalledExecutable()
     {
-        constexpr DWORD view = KEY_WOW64_64KEY;
-        if (ReadString(HKEY_LOCAL_MACHINE, L"Software\\PopKiller", L"Installer", view) != L"Inno")
-            return {};
-        auto directory = ReadString(HKEY_LOCAL_MACHINE, UninstallKey, L"InstallLocation", view);
-        if (directory.empty()) return {};
-        if (directory.back() != L'\\') directory += L'\\';
-        return directory + L"winui.exe";
+        auto program = InstallLayout::InstalledProgram();
+        return program.empty() ? L"" : program + L"\\winui.exe";
     }
 
     inline std::wstring FinalPath(std::wstring const& path)

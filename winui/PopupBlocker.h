@@ -258,20 +258,21 @@ namespace PopupBlocker
         std::wstring p = LogPath(day);
         constexpr long long Limit = kLogMaxBytes;
 
-        WIN32_FILE_ATTRIBUTE_DATA fad{};
-        bool exists = (::GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fad) != FALSE);
-        if (exists && !DailyLogs::IsRegularFile(fad.dwFileAttributes)) return;
-        long long size = exists
-            ? ((static_cast<long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow) : 0;
-        bool fresh = !exists || size == 0 || size > Limit;   // 新文件/空文件/超过上限 → 截断重写并写 BOM
-
-        FILE* f{};
-        if (_wfopen_s(&f, p.c_str(), fresh ? L"wb" : L"ab") == 0 && f)
-        {
-            if (fresh) ::fwrite(DailyLogs::Utf8Bom, 1, kUtf8BomLen, f);
-            ::fwrite(bytes.data(), 1, bytes.size(), f);
-            ::fclose(f);
-        }
+        HANDLE handle = ::CreateFileW(p.c_str(), GENERIC_WRITE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+            nullptr, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) return;
+        UserData::Handle file(handle);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(handle, &info) || info.nNumberOfLinks != 1 ||
+            !DailyLogs::IsRegularFile(info.dwFileAttributes)) return;
+        auto size = (static_cast<unsigned long long>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+        bool fresh = size == 0 || size > static_cast<unsigned long long>(Limit);
+        LARGE_INTEGER offset{};
+        if (!::SetFilePointerEx(handle, offset, nullptr, fresh ? FILE_BEGIN : FILE_END)) return;
+        DWORD written{};
+        if (fresh && (!::SetEndOfFile(handle) ||
+            !::WriteFile(handle, DailyLogs::Utf8Bom, kUtf8BomLen, &written, nullptr))) return;
+        ::WriteFile(handle, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
         // 写失败：内容已由调用方从 LogBuffer 移出，直接丢弃，避免在写线程内无限重试。
     }
 
@@ -720,6 +721,10 @@ namespace PopupBlocker
     // 下载 popup_rf/lr.onnx + 清单，按清单内 sha256 校验后写入 exe 同级 StaticML\ 并重载 ML。
     inline winrt::Windows::Foundation::IAsyncAction ApplyModelUpdateAsync()
     {
+        if (UserData::IsProtectedInstall() && !IsProcessElevated()) {
+            SafeInvoke(ModelUpdateApplyCallback, false, std::wstring(L"请以管理员身份运行 PopKiller 后更新模型。"));
+            co_return;
+        }
         using namespace winrt::Windows::Web::Http;
         bool ok = false;
         std::wstring msg;

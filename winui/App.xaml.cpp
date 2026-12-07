@@ -79,9 +79,6 @@ namespace
     void ActivateFirstInstance(std::wstring const* toastPayload = nullptr, bool bringToFront = true)
     {
         std::wstring self = GetSelfPath();
-        auto pos = self.find_last_of(L"\\/");
-        if (pos != std::wstring::npos) self = self.substr(pos + 1);
-
         DWORD selfPid = ::GetCurrentProcessId();
         struct Ctx { std::wstring const* self; DWORD selfPid; HWND found; };
         Ctx ctx{ &self, selfPid, nullptr };
@@ -97,10 +94,7 @@ namespace
             DWORD sz = MAX_PATH;
             bool same = false;
             if (::QueryFullProcessImageNameW(h, 0, p, &sz)) {
-                std::wstring ep(p);
-                auto pos2 = ep.find_last_of(L"\\/");
-                if (pos2 != std::wstring::npos) ep = ep.substr(pos2 + 1);
-                same = ::_wcsicmp(ep.c_str(), c.self->c_str()) == 0;
+                same = InstallLayout::Equal(p, *c.self);
             }
             ::CloseHandle(h);
             if (same) { c.found = hwnd; return FALSE; }
@@ -111,17 +105,18 @@ namespace
 
         if (toastPayload) {
             if (bringToFront) {
-                ::PostMessageW(ctx.found, TrayIcon::WM_TRAYICON, 0, WM_LBUTTONDBLCLK);
+                ::PostMessageW(ctx.found, AutoStart::RestoreMessage(), 0, 0);
             }
 
             COPYDATASTRUCT cds{};
             cds.dwData = kToastCopyData;
             cds.cbData = static_cast<DWORD>((toastPayload->size() + 1) * sizeof(wchar_t));
             cds.lpData = const_cast<wchar_t*>(toastPayload->c_str());
-            ::SendMessageW(ctx.found, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds));
+            ::SendMessageTimeoutW(ctx.found, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
+                SMTO_ABORTIFHUNG | SMTO_BLOCK, 500, nullptr);
         }
         else {
-            ::PostMessageW(ctx.found, TrayIcon::WM_TRAYICON, 0, WM_LBUTTONDBLCLK);
+            ::PostMessageW(ctx.found, AutoStart::RestoreMessage(), 0, 0);
         }
 
         if (!bringToFront) return;
@@ -181,11 +176,13 @@ namespace winrt::winui::implementation
         }
         ExceptionLog::SetStage(L"app_activation");
         std::wstring action, exeParam;
+        bool isAutoStart = false;
         int argc = 0;
         LPWSTR* argv = ::CommandLineToArgvW(::GetCommandLineW(), &argc);
         if (argv) {
             for (int i = 1; i < argc; ++i) {
                 std::wstring arg = argv[i];
+                if (arg == L"--autostart") { isAutoStart = true; continue; }
                 if (arg.find(L"popkiller://") == 0) {
                     auto q = arg.find(L'?');
                     if (q == std::wstring::npos) continue;
@@ -208,19 +205,26 @@ namespace winrt::winui::implementation
         }
         bool isToastActivation = !action.empty();
 
-        m_keyInstance = AppInstance::FindOrRegisterForKey(L"PopKiller_Main");
-        if (!m_keyInstance.IsCurrent())
+        static UserData::Handle instanceMutex;
+        auto name = L"Local\\PopKiller.WinUI.Main." + AutoStart::UserSid();
+        HANDLE instance = ::CreateMutexExW(nullptr, name.c_str(), 0, SYNCHRONIZE);
+        DWORD mutexStatus = ::GetLastError();
+        if (!instance || mutexStatus == ERROR_ALREADY_EXISTS)
         {
+            if (instance) ::CloseHandle(instance);
             if (isToastActivation) {
                 std::wstring payload = action + L"|" + exeParam;
                 ActivateFirstInstance(&payload, action == L"log" || action == L"update");
             }
-            else {
+            else if (!isAutoStart) {
                 ActivateFirstInstance();
             }
             Exit();
             return;
         }
+
+        instanceMutex.reset(instance);
+        if (!UserData::Initialize()) { Exit(); return; }
 
         ExceptionLog::SetStage(L"app_setup");
         DailyLogs::Maintain(true);
@@ -232,8 +236,6 @@ namespace winrt::winui::implementation
         AutoStart::SyncPath();
 
         RegisterToastProtocol();
-
-        bool isAutoStart = std::wstring(::GetCommandLineW()).find(L"--autostart") != std::wstring::npos;
 
         window = make<MainWindow>();
 

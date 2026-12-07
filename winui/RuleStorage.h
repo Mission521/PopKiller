@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "Win32Support.h"
+#include "UserData.h"
 #include <atomic>
 #include <string>
 #include <vector>
@@ -10,9 +10,7 @@ namespace PopupBlocker
 {
     inline std::wstring RulesPath()
     {
-        std::wstring p = GetSelfPath();
-        auto pos = p.find_last_of(L"\\/");
-        return p.substr(0, pos + 1) + L"rules.json";
+        return UserData::Path(L"rules.json");
     }
 
     inline std::string WStringToUtf8(std::wstring const& wstr) {
@@ -35,9 +33,17 @@ namespace PopupBlocker
 
     inline bool ReadFileToUtf8String(std::wstring const& p, std::string& out, DWORD share = FILE_SHARE_READ,
         DWORD* error = nullptr) {
-        HANDLE hf = ::CreateFileW(p.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING, 0, nullptr);
+        HANDLE hf = ::CreateFileW(p.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (hf == INVALID_HANDLE_VALUE) {
             if (error) *error = ::GetLastError();
+            return false;
+        }
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(hf, &info) ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) {
+            if (error) *error = ERROR_ACCESS_DENIED;
+            ::CloseHandle(hf);
             return false;
         }
         LARGE_INTEGER sz{};
@@ -66,8 +72,10 @@ namespace PopupBlocker
     }
 
     inline bool WriteUtf8StringToFile(std::wstring const& p, std::string const& text, bool replace = true) {
-        std::wstring tmp = p + L".tmp." + std::to_wstring(::GetCurrentThreadId());
-        HANDLE hf = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        static std::atomic<unsigned> sequence{};
+        std::wstring tmp = p + L".tmp." + std::to_wstring(::GetCurrentProcessId()) +
+            L"." + std::to_wstring(::GetTickCount64()) + L"." + std::to_wstring(sequence++);
+        HANDLE hf = ::CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr);
         if (hf == INVALID_HANDLE_VALUE) return false;
         DWORD wr{};
         bool ok = ::WriteFile(hf, text.data(), static_cast<DWORD>(text.size()), &wr, nullptr) &&

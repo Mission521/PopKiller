@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "AutoStart.h"
 #include "App.xaml.h" 
 #include "MainWindow.xaml.h"
 #include "HomePage.xaml.h"
@@ -73,6 +74,10 @@ namespace
         }
 
         // 接收第二实例转发的 Toast 动作
+        if (msg == AutoStart::RestoreMessage()) {
+            TrayIcon::Restore();
+            return 0;
+        }
         if (msg == WM_COPYDATA)
         {
             auto* cds = reinterpret_cast<COPYDATASTRUCT*>(lp);
@@ -213,11 +218,18 @@ namespace winrt::winui::implementation
 
                 ::SetWindowSubclass(hwnd, MinSizeSubclass, 0, 0);
                 TrayIcon::Init(hwnd);
+                AutoStart::AllowRestoreMessage(hwnd);
                 ExceptionLog::SetStage(L"window_theme");
                 DarkMode::ApplyToWindow(hwnd);
                 ExceptionLog::SetStage(L"window_callbacks");
 
                 auto weakThis = get_weak();
+                TrayIcon::OnBalloonClicked = [weakThis]() {
+                    if (auto self = weakThis.get()) self->NavigateToTag(L"BlockLog");
+                };
+                TrayIcon::OnUpdateBalloonClicked = [weakThis]() {
+                    if (auto self = weakThis.get()) self->NavigateToTag(L"Settings");
+                };
 
                 TrayIcon::OnExitRequested = [weakThis]()
                     {
@@ -289,6 +301,13 @@ namespace winrt::winui::implementation
             try {
                 std::wstring toastTitle = effect == PopupBlocker::BlockEffect::Closed ? L"已关闭" : L"已隐藏";
                 toastTitle += matchResult == PopupBlocker::kFlagBlack ? L"黑名单弹窗" : L"弹窗";
+                if (IsProcessElevated()) {
+                    auto window = winrt::winui::implementation::App::window;
+                    if (window) window.DispatcherQueue().TryEnqueue([toastTitle, exe, title] {
+                        TrayIcon::Notify(toastTitle, title.empty() ? exe : exe + L" · " + title);
+                    });
+                    return;
+                }
                 std::wstring actionsXml;
 
                 if (matchResult == 2) {
@@ -356,6 +375,8 @@ namespace winrt::winui::implementation
             if (!self) return;
             bool inTray = TrayIcon::Visible && TrayIcon::Hwnd && !::IsWindowVisible(TrayIcon::Hwnd);
             if (AppUpdate::Tick(inTray, [](std::wstring const& version) {
+                if (IsProcessElevated())
+                    return TrayIcon::Notify(L"PopKiller 有新版本", L"可在设置中更新到 " + version + L"。", true);
                 try
                 {
                     std::wstring xml = L"<toast duration=\"short\" launch=\"action=update\"><visual>"

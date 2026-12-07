@@ -1,0 +1,148 @@
+#pragma once
+#include "InstallLayout.h"
+#include <shlobj.h>
+
+namespace UserData
+{
+    inline std::wstring ProgramDirectory()
+    {
+        return InstallLayout::Parent(GetSelfPath());
+    }
+
+    inline bool IsProtectedInstall()
+    {
+        return InstallLayout::ProtectedLayout() &&
+            InstallLayout::Equal(ProgramDirectory(), InstallLayout::InstalledProgram());
+    }
+
+    inline bool EnsureDirectory(std::wstring const& path)
+    {
+        if (!::CreateDirectoryW(path.c_str(), nullptr) && ::GetLastError() != ERROR_ALREADY_EXISTS) return false;
+        auto attributes = ::GetFileAttributesW(path.c_str());
+        return attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == FILE_ATTRIBUTE_DIRECTORY;
+    }
+
+    struct CloseHandle { void operator()(HANDLE file) const { ::CloseHandle(file); } };
+    using Handle = std::unique_ptr<void, CloseHandle>;
+
+    inline Handle PinFile(std::wstring const& path, DWORD disposition)
+    {
+        DWORD access = disposition == OPEN_ALWAYS ? GENERIC_READ | GENERIC_WRITE : GENERIC_READ;
+        auto file = ::CreateFileW(path.c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            nullptr, disposition, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+        if (file == INVALID_HANDLE_VALUE) return {};
+        Handle pin(file);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (!::GetFileInformationByHandle(file, &info) || info.nNumberOfLinks != 1 ||
+            (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) return {};
+        return pin;
+    }
+
+    inline bool PinDataDirectories(std::wstring path)
+    {
+        static std::vector<Handle> pinned;
+        std::vector<Handle> opened;
+        while (path.size() > 2) {
+            auto dir = ::CreateFileW(path.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+            if (dir == INVALID_HANDLE_VALUE) return false;
+            opened.emplace_back(dir);
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (!::GetFileInformationByHandle(dir, &info) ||
+                (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) != FILE_ATTRIBUTE_DIRECTORY)
+                return false;
+            path = InstallLayout::Parent(path);
+        }
+        pinned = std::move(opened);
+        return true;
+    }
+
+    inline bool PlainFile(std::wstring const& path)
+    {
+        return static_cast<bool>(PinFile(path, OPEN_EXISTING));
+    }
+
+    inline bool CopyMissing(std::wstring const& from, std::wstring const& to)
+    {
+        DWORD existing = ::GetFileAttributesW(to.c_str());
+        if (existing != INVALID_FILE_ATTRIBUTES) return PlainFile(to);
+        if (!PlainFile(from)) {
+            auto flags = ::GetFileAttributesW(from.c_str());
+            DWORD error = ::GetLastError();
+            return flags == INVALID_FILE_ATTRIBUTES && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND);
+        }
+        if (::CopyFileW(from.c_str(), to.c_str(), TRUE)) return true;
+        return ::GetLastError() == ERROR_FILE_EXISTS && PlainFile(to);
+    }
+
+    inline bool CopyLogs(std::wstring const& root, std::wstring const& target)
+    {
+        auto oldLogs = root + L"\\logs";
+        DWORD info = ::GetFileAttributesW(oldLogs.c_str());
+        if (info == INVALID_FILE_ATTRIBUTES) {
+            DWORD error = ::GetLastError();
+            return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+        }
+        if ((info & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != FILE_ATTRIBUTE_DIRECTORY ||
+            !EnsureDirectory(target + L"\\logs")) return false;
+        for (auto pattern : { L"blocklog-????-??-??.txt", L"diagnostic-????-??-??.log" }) {
+            WIN32_FIND_DATAW item{};
+            HANDLE scan = ::FindFirstFileW((oldLogs + L"\\" + pattern).c_str(), &item);
+            if (scan == INVALID_HANDLE_VALUE) {
+                if (::GetLastError() != ERROR_FILE_NOT_FOUND) return false;
+                continue;
+            }
+            bool ok = true;
+            do {
+                ok = CopyMissing(oldLogs + L"\\" + item.cFileName, target + L"\\logs\\" + item.cFileName);
+            } while (ok && ::FindNextFileW(scan, &item));
+            DWORD end = ::GetLastError();
+            ::FindClose(scan);
+            if (!ok || end != ERROR_NO_MORE_FILES) return false;
+        }
+        return true;
+    }
+
+    inline std::wstring const& Directory()
+    {
+        static auto const directory = [] {
+            if (!IsProtectedInstall()) return ProgramDirectory();
+            wchar_t local[MAX_PATH]{};
+            if (FAILED(::SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local)))
+                return std::wstring{};
+            auto product = std::wstring(local) + L"\\PopKiller";
+            auto data = product + L"\\data";
+            if (!EnsureDirectory(product) || !EnsureDirectory(data) || !EnsureDirectory(data + L"\\logs") ||
+                !PinDataDirectories(data + L"\\logs")) return std::wstring{};
+            auto done = data + L"\\.migrated";
+            if (PlainFile(done)) return data;
+
+            auto legacy = InstallLayout::Root();
+            for (auto name : { L"rules.json", L"rules.json.bak", L"winui.ini", L"labels.json", L"blocklog.txt", L"crash.log" })
+                if (!CopyMissing(legacy + L"\\" + name, data + L"\\" + name)) return std::wstring{};
+            if (!CopyLogs(legacy, data)) return std::wstring{};
+
+            HANDLE marker = ::CreateFileW(done.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (marker != INVALID_HANDLE_VALUE) ::CloseHandle(marker);
+            else if (!PlainFile(done)) return std::wstring{};
+            return data;
+        }();
+        return directory;
+    }
+
+    inline bool Initialize()
+    {
+        if (!Directory().empty()) return true;
+        ::MessageBoxW(nullptr, L"无法迁移或打开 PopKiller 数据目录。原有文件已保留，请检查数据目录后重新启动。",
+            L"PopKiller", MB_OK | MB_ICONERROR);
+        return false;
+    }
+
+    inline std::wstring Path(const wchar_t* name)
+    {
+        auto const& data = Directory();
+        return data.empty() ? L"" : data + L"\\" + name;
+    }
+}

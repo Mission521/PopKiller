@@ -2,6 +2,7 @@
 #include <shellapi.h>
 #include <objbase.h>
 #include "../winui/UpdateFiles.h"
+#include "../winui/AutoStart.h"
 
 using namespace AppUpdate;
 
@@ -72,7 +73,7 @@ namespace
             return L"安装前校验失败，请重新下载安装包。";
 
         std::wstring parameters = L"/POPKILLERUPDATE /VERYSILENT /SP- /SUPPRESSMSGBOXES "
-            L"/NORESTART /RESTARTEXITCODE=3010 /DIR=\"" + Directory(target) + L"\"";
+            L"/NORESTART /RESTARTEXITCODE=3010 /DIR=\"" + InstallLayout::Root() + L"\"";
         SHELLEXECUTEINFOW setup{};
         setup.cbSize = sizeof(setup);
         setup.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
@@ -119,6 +120,45 @@ namespace
         }
     }
 
+    std::optional<int> RunStartupCommand()
+    {
+        int argc{};
+        std::unique_ptr<wchar_t*, decltype(&::LocalFree)> argv(
+            ::CommandLineToArgvW(::GetCommandLineW(), &argc), ::LocalFree);
+        if (!argv || argc < 1) return 1;
+        auto args = argv.get();
+        auto root = InstallLayout::Root();
+        auto program = InstallLayout::InstalledProgram();
+        if (argc == 1 || (argc == 2 && wcscmp(args[1], L"--autostart") == 0)) {
+            if (root.empty() || !InstallLayout::ProtectedLayout() ||
+                !InstallLayout::Equal(GetSelfPath(), root + L"\\winui.exe")) return 1;
+            Relaunch(program + L"\\winui.exe", argc == 2);
+            return 0;
+        }
+        if (argc == 2 && wcscmp(args[1], L"--ordinary-autostart") == 0)
+            return !program.empty() && InstallLayout::Equal(GetSelfPath(), program + L"\\PopKiller.Update.exe") &&
+                AutoStart::EnableAutoStart(program + L"\\winui.exe") ? 0 : 1;
+        if (argc == 2 && wcscmp(args[1], L"--remove-autostart") == 0)
+            return IsProcessElevated() && InstallLayout::Equal(GetSelfPath(), program + L"\\PopKiller.Update.exe") &&
+                AutoStart::RemoveInstalledTasks(program) ? 0 : 1;
+        if (argc == 3 && wcscmp(args[1], L"--prepare-install") == 0)
+            return InstallLayout::Prepare(args[2]);
+        if (argc == 3 && wcscmp(args[1], L"--seal-install") == 0) {
+            std::wstring directory(args[2]);
+            auto files = directory + L"\\Program";
+            return IsProcessElevated() && InstallLayout::SafeParents(files) &&
+                InstallLayout::SecureObject(files, InstallLayout::WriteRights) &&
+                InstallLayout::SealTree(files) && InstallLayout::SecureProgram(files) &&
+                InstallLayout::SetAcl(directory + L"\\winui.exe", false) ? 0 : 1;
+        }
+        if (argc == 4 && wcscmp(args[1], L"--set-autostart") == 0) {
+            std::wstring_view mode(args[2]);
+            if (mode != L"0" && mode != L"1" && mode != L"2") return 1;
+            return static_cast<int>(AutoStart::ApplyElevated(static_cast<AutoStart::StartupMode>(mode[0] - L'0'), args[3]));
+        }
+        return {};
+    }
+
     int Run()
     {
         auto request = ReadRequest();
@@ -162,6 +202,6 @@ namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int)
 {
-    try { return Run(); }
+    try { if (auto command = RunStartupCommand()) return *command; return Run(); }
     catch (...) { return 1; }
 }

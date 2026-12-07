@@ -19,7 +19,6 @@ namespace
     namespace Blocker = PopupBlocker;
 
     constexpr wchar_t WindowClass[] = L"PopKiller.Win7";
-    constexpr UINT RestoreWindow = WM_APP + 1;
     constexpr UINT ShowNotification = WM_APP + 2;
     constexpr UINT_PTR RefreshTimer = 1;
 
@@ -29,7 +28,7 @@ namespace
         Tabs = 1000, Status, Toggle, CommunityStatus, RetryCommunity,
         RuleSearch, RuleList, NewRule, EditRule, DeleteRule, ToggleRule, PickWindow, ImportRules, ExportRules,
         RestoreRules, LogSearch, LogFilter, LogList, ReloadLog, ClearLog, WhitelistProcess, LogDetails,
-        AutoStartCheck, CloseBehavior, HeuristicMode, Threshold, SaveThreshold, ModelVersion,
+        AutoStartCombo, CloseBehavior, HeuristicMode, Threshold, SaveThreshold, ModelVersion,
         ForceBlock, GameMode, DetailedLog, LogContent, Notification, MachineLearning, CommunityRules,
         UpdateVersion, UpdateStatus, UpdateResult, UpdateCheck, UpdateApply, UpdateAuto, RuleFileStatus, ReloadRuleFiles
     };
@@ -191,6 +190,11 @@ namespace
             if (event == CBN_SELCHANGE)
             {
                 if (id == LogFilter) RefreshLog();
+                if (id == AutoStartCombo && Selection(Get(id)) >= 0) {
+                    auto result = AutoStart::SetMode(static_cast<AutoStart::StartupMode>(Selection(Get(id))), window);
+                    if (result != AutoStart::Result::Success) Inform(AutoStart::Message(result));
+                    ::SendMessageW(Get(id), CB_SETCURSEL, static_cast<int>(AutoStart::Mode()), 0);
+                }
                 if (id == HeuristicMode)
                 {
                     int mode = Selection(Get(id));
@@ -244,11 +248,6 @@ namespace
             case UpdateCheck: AppUpdate::CheckNow(); RefreshUpdate(); break;
             case UpdateApply: AppUpdate::UpdateNow(); RefreshUpdate(); break;
             case UpdateAuto: AppUpdate::SetAutomatic(IsChecked(id)); RefreshUpdate(); break;
-            case AutoStartCheck:
-                if (!(IsChecked(id) ? AutoStart::EnableAutoStart() : AutoStart::DisableAutoStart()))
-                    Inform(L"无法修改开机自启设置。");
-                SetChecked(id, AutoStart::IsEnabled());
-                break;
             default: return false;
             }
             return true;
@@ -470,7 +469,8 @@ namespace
 
         void BuildSettings()
         {
-            Button(Settings, L"开机自动启动", AutoStartCheck, 16, 47, 210, BS_AUTOCHECKBOX);
+            Label(Settings, L"开机自启", 0, 16, 51, 96);
+            Combo(Settings, { L"关闭", L"普通自启", L"管理员自启" }, AutoStartCombo, 112, 46, 176);
             for (size_t index = 0; index < std::size(SettingsChecks); ++index)
             {
                 auto const& setting = SettingsChecks[index];
@@ -520,7 +520,7 @@ namespace
 
         void RefreshSettings()
         {
-            SetChecked(AutoStartCheck, AutoStart::IsEnabled());
+            ::SendMessageW(Get(AutoStartCombo), CB_SETCURSEL, static_cast<int>(AutoStart::Mode()), 0);
             for (auto const& setting : SettingsChecks)
                 SetChecked(setting.id, AppSettings::ReadInt(BlockerSection, setting.key, setting.initial) == 1);
             ::SendMessageW(Get(CloseBehavior), CB_SETCURSEL,
@@ -887,9 +887,9 @@ namespace
         case WM_QUERYENDSESSION: return TRUE;
         case WM_ENDSESSION: if (wparam) ::DestroyWindow(window); return 0;
         case WM_DESTROY: app->Shutdown(); ::PostQuitMessage(0); return 0;
-        case RestoreWindow: TrayIcon::Restore(); return 0;
         case ShowNotification: app->NotifyBlock(); return 0;
         }
+        if (message == AutoStart::RestoreMessage()) { TrayIcon::Restore(); return 0; }
         return ::DefWindowProcW(window, message, wparam, lparam);
     }
 
@@ -913,7 +913,7 @@ namespace
                 DWORD process{};
                 ::GetWindowThreadProcessId(existing, &process);
                 ::AllowSetForegroundWindow(process);
-                ::PostMessageW(existing, RestoreWindow, 0, 0);
+                ::PostMessageW(existing, AutoStart::RestoreMessage(), 0, 0);
                 break;
             }
             ::Sleep(50);
@@ -927,7 +927,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
     ExceptionLog::Install();
     ExceptionLog::SetStage(L"app_setup");
     bool autostart = LaunchedAtStartup();
-    auto singleton = ::CreateMutexW(nullptr, FALSE, L"Local\\PopKiller.Win7.Main");
+    auto singleton = ::CreateMutexExW(nullptr, L"Local\\PopKiller.Win7.Main", 0, SYNCHRONIZE);
     if (!singleton) return 1;
     if (::GetLastError() == ERROR_ALREADY_EXISTS)
     {
@@ -936,6 +936,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
         return 0;
     }
 
+    if (!UserData::Initialize()) { ::CloseHandle(singleton); return 1; }
     DailyLogs::Maintain(true);
     INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_TAB_CLASSES | ICC_LISTVIEW_CLASSES };
     ::InitCommonControlsEx(&controls);
@@ -959,6 +960,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand)
         nullptr, nullptr, instance, &app);
     if (!window) { ::CloseHandle(singleton); return 1; }
     ExceptionLog::SetStage(L"window_activation");
+    AutoStart::AllowRestoreMessage(window);
     AutoStart::SyncPath();
     if (!autostart) ::ShowWindow(window, showCommand);
     ExceptionLog::SetStage(L"running");

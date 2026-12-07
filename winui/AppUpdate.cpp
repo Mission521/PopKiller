@@ -18,6 +18,11 @@ namespace AppUpdate
 
         std::wstring CacheRoot()
         {
+            if (IsProcessElevated()) {
+                auto program = InstallLayout::InstalledProgram();
+                if (!InstallLayout::ProtectedLayout() || !InstallLayout::SecureProgram(program)) return {};
+                return program + L"\\Updates";
+            }
             wchar_t local[MAX_PATH]{};
             if (FAILED(::SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, SHGFP_TYPE_CURRENT, local)))
                 return {};
@@ -37,11 +42,17 @@ namespace AppUpdate
         {
             auto root = CacheRoot();
             if (root.empty() || !EnsureDirectory(Directory(root)) || !EnsureDirectory(root)) return {};
+            if (IsProcessElevated() && !InstallLayout::SetAcl(root, true)) return {};
             GUID id{};
             wchar_t name[40]{};
             if (FAILED(::CoCreateGuid(&id)) || !::StringFromGUID2(id, name, static_cast<int>(std::size(name)))) return {};
             auto stage = root + L"\\" + name;
-            return ::CreateDirectoryW(stage.c_str(), nullptr) ? stage : std::wstring{};
+            if (!::CreateDirectoryW(stage.c_str(), nullptr)) return {};
+            if (IsProcessElevated() && !InstallLayout::SetAcl(stage, true)) {
+                ::RemoveDirectoryW(stage.c_str());
+                return {};
+            }
+            return stage;
         }
 
         void RemoveOldStages()
@@ -72,6 +83,8 @@ namespace AppUpdate
 
         bool StartHelper(std::wstring const& stage, Release const& release, bool inTray)
         {
+            if (IsProcessElevated() && (!InstallLayout::SafeParents(stage) ||
+                !InstallLayout::SecureObject(stage, InstallLayout::WriteRights))) return false;
             auto source = Directory(GetSelfPath()) + L"\\" + HelperName;
             auto helper = stage + L"\\" + HelperName;
             if (!::CopyFileW(source.c_str(), helper.c_str(), TRUE)) return false;

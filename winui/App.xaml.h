@@ -18,7 +18,6 @@ namespace winrt::winui::implementation
             winrt::Microsoft::Windows::AppNotifications::AppNotificationManager const& sender,
             winrt::Microsoft::Windows::AppNotifications::AppNotificationActivatedEventArgs const& args);
 
-        winrt::Microsoft::Windows::AppLifecycle::AppInstance m_keyInstance{ nullptr };
 
         inline static Microsoft::UI::Xaml::Window window{ nullptr };
 

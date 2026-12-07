@@ -58,7 +58,7 @@ SetupIconFile={#SourcePath}\..\winui\Assets\app.ico
 DisableProgramGroupPage=yes
 DefaultGroupName={#AppName}
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayIcon={code:ProgramDir}\{#AppExe}
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -88,32 +88,32 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"
 Name: "autostart"; Description: "开机自动启动 PopKiller（后台静默运行）"; Flags: unchecked
 
 [Files]
-Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion; Check: UseWin7Payload
-Source: "{#Win7StageDir}\PopKiller.Update.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,\PopKiller.Update.exe,\rules.json,\rules.json.bak,\rules.json.corrupt-*,\winui.ini,\labels.json,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
-Source: "{#StageDir}\StaticML\*"; DestDir: "{app}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
+Source: "{#Win7StageDir}\{#AppExe}"; DestDir: "{code:ProgramDir}"; Flags: ignoreversion; Check: UseWin7Payload
+Source: "{#Win7StageDir}\PopKiller.Update.exe"; Flags: dontcopy
+Source: "{#Win7StageDir}\PopKiller.Update.exe"; DestDir: "{code:ProgramDir}"; Flags: ignoreversion
+Source: "{#Win7StageDir}\PopKiller.Update.exe"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreversion; Check: UseProtectedLayout
+Source: "{#StageDir}\*"; DestDir: "{code:ProgramDir}"; Excludes: "\StaticML,\StaticML\*,\logs,\logs\*,\crashpad,\crashpad\*,\crashpad_handler.exe,\PopKiller.Update.exe,\rules.json,\rules.json.bak,\rules.json.corrupt-*,\winui.ini,\labels.json,*.log,*.dmp,\blocklog.txt,\notifydiag.txt"; Flags: ignoreversion recursesubdirs createallsubdirs solidbreak; Check: UseWinUIPayload
+Source: "{#StageDir}\StaticML\*"; DestDir: "{code:ProgramDir}\StaticML"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Check: InstallInitialModels
 
 Source: "{#SourcePath}\..\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#SourcePath}\..\third_party\licenses\NlohmannJson-LICENSE.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
-Source: "{#SourcePath}\..\third_party\licenses\*.txt"; DestDir: "{app}\licenses"; Excludes: "NlohmannJson-LICENSE.txt,WindowsSDK-BuildTools-NOTICE.txt"; Flags: ignoreversion; Check: UseWinUIPayload
+Source: "{#SourcePath}\..\third_party\licenses\NlohmannJson-LICENSE.txt"; DestDir: "{code:ProgramDir}\licenses"; Flags: ignoreversion
+Source: "{#SourcePath}\..\third_party\licenses\*.txt"; DestDir: "{code:ProgramDir}\licenses"; Excludes: "NlohmannJson-LICENSE.txt,WindowsSDK-BuildTools-NOTICE.txt"; Flags: ignoreversion; Check: UseWinUIPayload
 
 [Dirs]
-; 程序在自身目录写 rules.json / 日志 / 模型缓存，需要普通用户可写
-Name: "{app}"; Permissions: users-modify
+; 备用布局沿用旧目录的数据写入方式
+Name: "{app}"; Permissions: users-modify; Check: UseLegacyLayout
 
 [Icons]
-Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"
-Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppName}"; Filename: "{code:ProgramDir}\{#AppExe}"; WorkingDir: "{code:ProgramDir}"
+Name: "{autodesktop}\{#AppName}"; Filename: "{code:ProgramDir}\{#AppExe}"; WorkingDir: "{code:ProgramDir}"; Tasks: desktopicon
 
 [Registry]
-; 开机自启（可选任务）；卸载时删除该值
-Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "{#AppName}"; ValueData: """{app}\{#AppExe}"" --autostart"; Flags: uninsdeletevalue; Tasks: autostart; Check: WriteStartupTask
 ; 安装标记；卸载时删除整个键（顺带清理旧 MSI 留下的值）
 Root: HKLM; Subkey: "Software\{#AppName}"; ValueType: string; ValueName: "Installer"; ValueData: "Inno"; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{code:ProgramDir}\{#AppExe}"; WorkingDir: "{code:ProgramDir}"; Description: "启动 {#AppName}"; Flags: nowait postinstall skipifsilent
 
 [InstallDelete]
 ; CloseApplications 会先检查此处旧 EXE 的占用。历史转储目录继续保留。
@@ -142,11 +142,11 @@ const
   CUninstKey = '{#UninstKey}';
 
 var
-  Win7Payload, WinUIPayload, InitialModels, ManagedUpdate: Boolean;
+  Win7Payload, WinUIPayload, InitialModels, ManagedUpdate, ProtectedLayout, ExistingInstall: Boolean;
 
 function WriteStartupTask(): Boolean;
 begin
-  Result := not ManagedUpdate;
+  Result := not ManagedUpdate and not ExistingInstall;
 end;
 
 function UseWin7Payload(): Boolean;
@@ -164,10 +164,65 @@ begin
   Result := WinUIPayload and InitialModels;
 end;
 
+function UseProtectedLayout(): Boolean;
+begin
+  Result := ProtectedLayout;
+end;
+
+function UseLegacyLayout(): Boolean;
+begin
+  Result := not ProtectedLayout;
+end;
+
+function ProgramDir(Param: String): String;
+begin
+  Result := ExpandConstant('{app}');
+  if ProtectedLayout then
+    Result := AddBackslash(Result) + 'Program';
+end;
+
+function RunLayoutHelper(Mode, Root: String): Boolean;
+var
+  ExitCode: Integer;
+begin
+  if not FileExists(ExpandConstant('{tmp}\PopKiller.Update.exe')) then
+    ExtractTemporaryFile('PopKiller.Update.exe');
+  ExitCode := -1;
+  Result := Exec(ExpandConstant('{tmp}\PopKiller.Update.exe'), Mode + ' "' + Root + '"',
+    ExpandConstant('{sys}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) and (ExitCode = 0);
+  Log(Mode + ' returned ' + IntToStr(ExitCode));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ExistingLayout: String;
+  StartupResult: Integer;
 begin
   if CurStep = ssInstall then
-    InitialModels := not DirExists(ExpandConstant('{app}\StaticML'));
+  begin
+    ProtectedLayout := RunLayoutHelper('--prepare-install', WizardDirValue);
+    if not ProtectedLayout and RegQueryStringValue(HKLM, 'Software\{#AppName}', 'ProgramLayout', ExistingLayout) and
+      (ExistingLayout = 'Program') then
+      RaiseException('无法验证原安装目录的权限，已停止覆盖升级。');
+    if not ProtectedLayout then
+      Log('无法保护安装目录。该安装仅支持普通自启。');
+    InitialModels := not DirExists(AddBackslash(ProgramDir('')) + 'StaticML');
+  end;
+  if CurStep = ssPostInstall then
+  begin
+    if ProtectedLayout then
+    begin
+      if not RunLayoutHelper('--seal-install', ExpandConstant('{app}')) then
+        RaiseException('无法保护新版程序文件，已停止安装。');
+      if not RegWriteStringValue(HKLM, 'Software\{#AppName}', 'ProgramLayout', 'Program') then
+        RaiseException('无法保存程序安装位置。');
+    end;
+    if WriteStartupTask() and WizardIsTaskSelected('autostart') then
+      if not ExecAsOriginalUser(AddBackslash(ProgramDir('')) + 'PopKiller.Update.exe',
+        '--ordinary-autostart', ProgramDir(''), SW_HIDE, ewWaitUntilTerminated, StartupResult) or
+        (StartupResult <> 0) then
+        SuppressibleMsgBox('未能为当前账户启用普通自启，可在应用设置中开启。', mbInformation, MB_OK, IDOK);
+  end;
 end;
 
 function VerPart(const s: String; idx: Integer): Integer;
@@ -252,6 +307,17 @@ begin
   end;
 end;
 
+procedure RegisterExtraCloseApplicationsResources();
+begin
+#if Ver < EncodeVer(7, 0, 0)
+  RegisterExtraCloseApplicationsResource(Is64BitInstallMode, ExpandConstant('{app}\Program\{#AppExe}'));
+  RegisterExtraCloseApplicationsResource(Is64BitInstallMode, ExpandConstant('{app}\{#AppExe}'));
+#else
+  RegisterExtraCloseApplicationsResource(ExpandConstant('{app}\Program\{#AppExe}'));
+  RegisterExtraCloseApplicationsResource(ExpandConstant('{app}\{#AppExe}'));
+#endif
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   marker, location, installedVersion, target: String;
@@ -260,6 +326,7 @@ begin
   Result := '';
   Registered := RegQueryStringValue(HKLM, CUninstKey, 'InstallLocation', location) and
     (location <> '');
+  ExistingInstall := Registered;
   SameDirectory := False;
   HasPreviousData := False;
   if Registered then
@@ -306,7 +373,17 @@ begin
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Layout: String;
+  ExitCode: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if RegQueryStringValue(HKLM, 'Software\{#AppName}', 'ProgramLayout', Layout) and (Layout = 'Program') then
+      if not Exec(ExpandConstant('{app}\Program\PopKiller.Update.exe'), '--remove-autostart',
+        ExpandConstant('{app}\Program'), SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+        RaiseException('无法清理 PopKiller 管理员自启任务。请确认任务计划程序服务正在运行后重试。');
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     { 自启项可能由程序自己写入（未勾选安装任务），这里无条件清理 }

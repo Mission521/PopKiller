@@ -34,21 +34,15 @@ namespace DailyLogs
         ::swprintf_s(date, L"%04u-%02u-%02u", day / 10000, day / 100 % 100, day % 100);
     }
 
-    inline std::wstring const& ProgramDirectory()
+    inline std::wstring const& DataDirectory()
     {
-        static auto const directory = [] {
-            auto path = GetSelfPath();
-            auto separator = path.find_last_of(L"\\/");
-            if (separator == std::wstring::npos) return std::wstring{};
-            path.resize(separator + 1);
-            return path;
-        }();
+        static auto const directory = UserData::Directory().empty() ? std::wstring{} : UserData::Directory() + L"\\";
         return directory;
     }
 
     inline std::wstring const& Directory()
     {
-        static auto const directory = ProgramDirectory().empty() ? std::wstring{} : ProgramDirectory() + L"logs";
+        static auto const directory = DataDirectory().empty() ? std::wstring{} : DataDirectory() + L"logs";
         return directory;
     }
 
@@ -111,7 +105,7 @@ namespace DailyLogs
         auto marker = name.rfind(L".tmp.");
         if (marker == std::wstring_view::npos || !ManagedFileDay(name.substr(0, marker))) return false;
         auto threadId = name.substr(marker + 5);
-        return !threadId.empty() && threadId.find_first_not_of(L"0123456789") == std::wstring_view::npos;
+        return !threadId.empty() && threadId.find_first_not_of(L"0123456789.") == std::wstring_view::npos;
     }
 
     inline Day RecordDay(std::string_view line, bool diagnostic)
@@ -184,7 +178,7 @@ namespace DailyLogs
 
     inline void MigrateLegacy(Day today, bool diagnostic)
     {
-        auto legacy = ProgramDirectory() + (diagnostic ? L"crash.log" : L"blocklog.txt");
+        auto legacy = DataDirectory() + (diagnostic ? L"crash.log" : L"blocklog.txt");
         if (!IsRegularFile(::GetFileAttributesW(legacy.c_str()))) return;
 
         std::string text;

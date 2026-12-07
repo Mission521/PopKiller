@@ -57,14 +57,14 @@ pwsh -File installer\New-Setup.ps1
 - **按系统安装**。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 版。其他旧版系统和 32 位 Windows 会在复制文件前退出。
 - **简体中文界面**（`installer/lang/ChineseSimplified.isl`）。
 - **附加任务**：创建桌面快捷方式（默认勾选）、开机自动启动（默认不勾选，写 `HKCU\…\Run\PopKiller`）。
-- 开始菜单快捷方式固定创建。
-- 安装目录授予 `Users` 修改权限（程序需要写 `rules.json` / 日志 / 模型）。
+- 开始菜单快捷方式固定创建。可在设置中切换管理员自启，启用时需要当前账户授权。卸载时清理指向本安装的登录任务。
+- 安装器在原目录的 `Program` 子目录保护程序文件。首次运行按账户迁移规则、设置、标注和日志到 `%LOCALAPPDATA%\PopKiller\data`，并保留迁移源。使用备用布局的安装可配置普通自启。
 - WinUI 版随包携带 **VC++ 运行时**（app-local），Win7 版使用静态链接。
 - **升级**。直接运行新版安装包，安装器校验现有安装目录。手动安装与程序内更新都在原目录覆盖，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。直接编译 Inno 脚本时也会排除用户规则、设置及标注。
 - **程序内更新**。两版共用同一个静态链接的更新助手。程序校验发布附件的大小、SHA-256 和 EXE 版本，随后由助手请求提权并静默覆盖原安装。此模式保留当前用户的开机自启状态。UAC 取消、安装失败和需要重启 Windows 的状态会在下次打开设置时显示。
 - **降级保护**：`[Code] InitializeSetup` 读取卸载项 `PopKiller_is1` 的 `DisplayVersion`，比当前包新时提示并中止。
 - **旧 MSI 检测**：发现 `HKLM\Software\PopKiller` 标记（MSI 安装遗留）时提示先卸载旧 MSI。
-- **卸载清理**：
+- **卸载清理**。已迁移到用户数据目录的配置可供重装使用。
   - `[UninstallDelete]` 删除程序的规则、设置、标注、模型和文本日志，包括 `logs\` 下的拦截日志和异常日志；
   - `CurUninstallStepChanged` 删除 `HKCU`/`HKLM` 的 `…\Run\PopKiller` 值、遗留启动文件夹快捷方式（`PopKiller.lnk`），并随 `Software\PopKiller` 键一起清理。
 
@@ -93,7 +93,7 @@ cl /nologo /std:c++17 /EHsc tests\UpdateMetadataTests.cpp /Fe:$env:TEMP\PopKille
 1. **先备份**安装目录（默认 `C:\PopKiller`）里的 `rules.json`、`winui.ini`、`labels.json` 与 `StaticML\` 文件夹；
 2. 在「设置 → 应用 → 已安装的应用」中卸载 PopKiller（MSI 卸载会清理运行期数据）；
 3. 运行新的 `PopKiller-<版本>-x64-setup.exe`；
-4. 把备份的文件放回安装目录，重启程序即可恢复规则与模型。
+4. 启动新版后退出程序，将备份的规则、设置和标注放入 `%LOCALAPPDATA%\PopKiller\data`，再重新启动。受保护目录里的模型通过新版提供的模型更新入口更新。
 
 ## 旧 MSI（已弃用）
 

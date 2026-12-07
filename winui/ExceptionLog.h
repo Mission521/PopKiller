@@ -61,10 +61,14 @@ namespace ExceptionLog
         if (bytes <= 0) return;
 
         HANDLE file = ::CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-            nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            nullptr, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
         if (file == INVALID_HANDLE_VALUE) return;
-        DWORD wrote{};
-        ::WriteFile(file, utf8, static_cast<DWORD>(bytes), &wrote, nullptr);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (::GetFileInformationByHandle(file, &info) && info.nNumberOfLinks == 1 &&
+            DailyLogs::IsRegularFile(info.dwFileAttributes)) {
+            DWORD wrote{};
+            ::WriteFile(file, utf8, static_cast<DWORD>(bytes), &wrote, nullptr);
+        }
         ::CloseHandle(file);
     }
 
