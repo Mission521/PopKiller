@@ -57,7 +57,7 @@ pwsh -File installer\New-Setup.ps1
 - **按系统安装**。Windows 7 SP1 x64 安装 Win32 版，Windows 10 1809 及以上、Windows 11 安装 WinUI 版。其他旧版系统和 32 位 Windows 会在复制文件前退出。
 - **简体中文界面**（`installer/lang/ChineseSimplified.isl`）。
 - **附加任务**：创建桌面快捷方式（默认勾选）、开机自动启动（默认不勾选，写 `HKCU\…\Run\PopKiller`）。
-- 开始菜单快捷方式固定创建。可在设置中切换管理员自启，启用时需要当前账户授权。卸载时清理指向本安装的登录任务。
+- 开始菜单快捷方式固定创建。设置页可切换普通自启和管理员自启，启用管理员自启时需要当前账户授权。360 安全卫士可能拦截任务注册并返回 `0x80004005`，可查看同一时间的防护拦截记录。卸载时仅清理 PopKiller 管理的任务，手动任务由用户管理。
 - 安装器在原目录的 `Program` 子目录保护程序文件。首次运行按账户迁移规则、设置、标注和日志到 `%LOCALAPPDATA%\PopKiller\data`，并保留迁移源。使用备用布局的安装可配置普通自启。
 - WinUI 版随包携带 **VC++ 运行时**（app-local），Win7 版使用静态链接。
 - **升级**。直接运行新版安装包，安装器校验现有安装目录。手动安装与程序内更新都在原目录覆盖，保留 `rules.json`、`winui.ini`、`labels.json`、已有 `StaticML\` 和历史转储。升级移除旧异常处理程序，首次启动时迁移当天的文本日志。`UsePreviousAppDir` 和 `UsePreviousTasks` 会记住上次的目录与任务勾选。直接编译 Inno 脚本时也会排除用户规则、设置及标注。

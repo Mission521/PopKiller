@@ -106,7 +106,7 @@
       <LanguageStandard Condition="'$(VisualStudioVersion)' &gt;= '18.0'">stdcpp20</LanguageStandard>
       <LanguageStandard Condition="'$(VisualStudioVersion)' &lt; '18.0'">stdcpp17</LanguageStandard>
       <ControlFlowGuard>Guard</ControlFlowGuard>
-      <AdditionalOptions>%(AdditionalOptions) /bigobj</AdditionalOptions>
+      <AdditionalOptions>%(AdditionalOptions) /bigobj /utf-8</AdditionalOptions>
     </ClCompile>
     <Link>
       <AdditionalDependencies>advapi32.lib;bcrypt.lib;ole32.lib;shell32.lib;user32.lib;version.lib;winhttp.lib;%(AdditionalDependencies)</AdditionalDependencies>
@@ -239,7 +239,6 @@
   <ItemGroup>
     <ClCompile Include="AppUpdate.cpp">
       <PrecompiledHeader>NotUsing</PrecompiledHeader>
-      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <ClCompile Include="BlockLogPage.xaml.cpp">
       <DependentUpon>BlockLogPage.xaml</DependentUpon>

@@ -191,9 +191,9 @@ namespace
             {
                 if (id == LogFilter) RefreshLog();
                 if (id == AutoStartCombo && Selection(Get(id)) >= 0) {
-                    auto result = AutoStart::SetMode(static_cast<AutoStart::StartupMode>(Selection(Get(id))), window);
-                    if (result != AutoStart::Result::Success) Inform(AutoStart::Message(result));
-                    ::SendMessageW(Get(id), CB_SETCURSEL, static_cast<int>(AutoStart::Mode()), 0);
+                    auto change = AutoStart::SetMode(static_cast<AutoStart::StartupMode>(Selection(Get(id))), window);
+                    ::SendMessageW(Get(id), CB_SETCURSEL, static_cast<int>(change.mode), 0);
+                    if (!change.result) Inform(AutoStart::Message(change.result));
                 }
                 if (id == HeuristicMode)
                 {
