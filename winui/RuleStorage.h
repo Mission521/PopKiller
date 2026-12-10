@@ -188,6 +188,8 @@ namespace PopupBlocker
             r.isWhitelist = item.value("list", "B") == "W";
             r.fromCommunity = item.value("source", "") == "community";
             r.enabled = item.value("enabled", true);
+            if (auto comment = item.find("comment"); comment != item.end() && comment->is_string())
+                r.comment = Utf8ToWString(comment->get_ref<std::string const&>());
             if (item.contains("conditions") && item["conditions"].is_array()) {
                 for (auto const& cj : item["conditions"]) {
                     RuleCondition c;
@@ -274,6 +276,7 @@ namespace PopupBlocker
                 }
             }
             if (r.fromCommunity) item["source"] = "community";
+            if (!r.comment.empty()) item["comment"] = WStringToUtf8(r.comment);
 
             j["rules"].push_back(std::move(item));
         }

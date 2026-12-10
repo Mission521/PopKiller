@@ -97,6 +97,7 @@
                             </StackPanel>
 
                             <StackPanel x:Name="AddConditionsPanel" Spacing="6"/>
+                            <TextBox x:Name="CommentInput" PlaceholderText="规则注释（可选）"/>
 
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Name="AddRuleButton" Content="添加" Click="AddRule_Click"/>

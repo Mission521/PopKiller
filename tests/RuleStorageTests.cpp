@@ -29,6 +29,7 @@ namespace
         Require(Read(path) == oldBytes && Read(path + L".bak") == oldBytes, "recovery changed backup contents");
         Require(B::Rules.size() == 2 && B::Rules.front().isWhitelist &&
             B::Rules.back().conditions.size() == 2 && !B::Rules.back().enabled &&
+            B::Rules.front().comment.empty() && B::Rules.back().comment == L"组合规则" &&
             B::CommunityRemoved.size() == 1, "recovery lost rule fields");
     }
 }
@@ -43,7 +44,7 @@ int main()
         Require(B::ReloadRules() && B::Rules.size() == 4, "first run defaults");
 
         const std::string rules = R"({"rules":[{"list":"W","field":"exe","mode":"exact","pattern":"allow.exe"},
-            {"list":"B","enabled":false,"conditions":[{"field":"title","pattern":"popup"},{"field":"class","pattern":"test"}]}],
+            {"list":"B","enabled":false,"comment":"组合规则","conditions":[{"field":"title","pattern":"popup"},{"field":"class","pattern":"test"}]}],
             "communityRemoved":["removed"]})";
         const std::string intentionallyEmpty = R"({"rules":[],"communityRemoved":["removed"]})";
         Put(backup, rules);
@@ -83,6 +84,14 @@ int main()
         CloseHandle(lock);
         CheckRecovery(path, rules);
         Require(B::ReloadRules() && B::AddWhitelistExe(L"new.exe"), "retry should resume saves");
+
+        const auto written = B::ReadRuleFile(path);
+        Require(written.status == B::RuleFileStatus::Valid && written.rules.size() == 3 &&
+            written.rules[1].comment == L"组合规则" && !written.rules[1].enabled,
+            "saving and loading a rule must preserve its comment and enabled state");
+        auto changedComment = written.rules[1];
+        changedComment.comment = L"另一条注释";
+        Require(B::RuleKey(changedComment) == B::RuleKey(written.rules[1]), "comment changed the rule key");
 
         Put(backup, bad);
         Put(path, " ");

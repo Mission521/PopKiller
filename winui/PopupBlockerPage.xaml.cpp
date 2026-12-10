@@ -185,6 +185,8 @@ namespace winrt::winui::implementation
         PopupBlocker::Rule r;
         r.isWhitelist = (it.listType == 1);
         r.fromCommunity = it.fromCommunity;
+        r.enabled = it.enabled;
+        r.comment = it.comment;
 
         if (it.conditions.empty()) {
             r.conditions.push_back(PopupBlocker::RuleCondition{
@@ -413,6 +415,7 @@ namespace winrt::winui::implementation
             item.listType = r.isWhitelist ? 1 : 0;
             item.fromCommunity = r.fromCommunity;
             item.enabled = r.enabled;
+            item.comment = r.comment;
             for (auto const& c : r.conditions) {
                 ConditionItem ci;
                 if (c.mode == PopupBlocker::MatchMode::RandomClass) {
@@ -450,7 +453,7 @@ namespace winrt::winui::implementation
                 std::wstring display = RuleDisplay(r);
 
                 if (!m_searchText.empty() &&
-                    PopupBlocker::Lower(display).find(m_searchText) == std::wstring::npos)
+                    PopupBlocker::Lower(display + L" " + r.comment).find(m_searchText) == std::wstring::npos)
                     return;
 
                 m_visibleIndex.push_back(i);
@@ -478,8 +481,19 @@ namespace winrt::winui::implementation
                 auto tb = Controls::TextBlock();
                 tb.Text(hstring(display));
                 tb.TextWrapping(TextWrapping::Wrap);
-                tb.VerticalAlignment(VerticalAlignment::Center);
-                if (!r.enabled) tb.Opacity(0.45);
+                auto details = Controls::StackPanel();
+                details.Spacing(2);
+                details.VerticalAlignment(VerticalAlignment::Center);
+                if (!r.enabled) details.Opacity(0.45);
+                details.Children().Append(tb);
+                if (!r.comment.empty()) {
+                    Controls::TextBlock comment;
+                    comment.Text(hstring(r.comment));
+                    comment.TextWrapping(TextWrapping::Wrap);
+                    comment.FontSize(12);
+                    comment.Foreground(Media::SolidColorBrush(kTextDimColor));
+                    details.Children().Append(comment);
+                }
 
                 auto menu = Controls::MenuFlyout();
                 auto miEdit = Controls::MenuFlyoutItem();
@@ -490,12 +504,12 @@ namespace winrt::winui::implementation
                 miDel.Click({ get_weak(), &PopupBlockerPage::DeleteRule_Click });
                 menu.Items().Append(miEdit);
                 menu.Items().Append(miDel);
-                tb.ContextFlyout(menu);
+                details.ContextFlyout(menu);
 
                 Controls::Grid::SetColumn(toggle, 0);
-                Controls::Grid::SetColumn(tb, 1);
+                Controls::Grid::SetColumn(details, 1);
                 row.Children().Append(toggle);
-                row.Children().Append(tb);
+                row.Children().Append(details);
                 RulesList().Items().Append(row);
             };
 
@@ -727,6 +741,7 @@ namespace winrt::winui::implementation
         item.listType = listType;
         item.conditions = conds;
         item.fromCommunity = false;
+        item.comment = std::wstring(CommentInput().Text());
         PopupBlocker::Rule nr = ToEngineRule(item);
         bool added = false;
         bool saved = PopupBlocker::MutateRules([&](std::vector<PopupBlocker::Rule>& rules, std::vector<std::wstring>&) {
@@ -751,6 +766,7 @@ namespace winrt::winui::implementation
             return;
         }
 
+        CommentInput().Text(L"");
         PickInfo().Text(L"");
         PickInfo().Foreground(Media::SolidColorBrush(
             kTextDimColor));
@@ -988,6 +1004,10 @@ namespace winrt::winui::implementation
             });
         m_editAddButton = addBtn;
 
+        auto comment = Controls::TextBox();
+        comment.PlaceholderText(L"规则注释（可选）");
+        m_editCommentBox = comment;
+
         auto note = Controls::TextBlock();
         note.Text(hstring(L"该规则来自社区规则库，保存后将转为本地规则。"));
         note.TextWrapping(TextWrapping::Wrap);
@@ -1003,6 +1023,7 @@ namespace winrt::winui::implementation
         content.Children().Append(topRow);
         content.Children().Append(scroll);
         content.Children().Append(addBtn);
+        content.Children().Append(comment);
         content.Children().Append(note);
 
         Controls::ContentDialog dlg;
@@ -1028,6 +1049,7 @@ namespace winrt::winui::implementation
         editDialog.XamlRoot(xamlRoot);
         m_editListType.SelectedIndex(it.listType);
         PopulateConditions(true, it.conditions);
+        m_editCommentBox.Text(hstring(it.comment));
         m_editCommunityNote.Visibility(it.fromCommunity ? Visibility::Visible : Visibility::Collapsed);
 
         auto result = co_await editDialog.ShowAsync();
@@ -1052,6 +1074,8 @@ namespace winrt::winui::implementation
         updatedItem.listType = listType;
         updatedItem.conditions = conds;
         updatedItem.fromCommunity = false;
+        updatedItem.comment = std::wstring(m_editCommentBox.Text());
+        updatedItem.enabled = m_rules[real].enabled;
 
         size_t conflictReal = FindConflictingRule(conds, listType, real);
         bool conflict = (conflictReal != kInvalidIndex);

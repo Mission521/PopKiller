@@ -99,6 +99,7 @@ namespace RuleEditor
                 ::SendDlgItemMessageW(dialog, IDC_RULE_LIST_TYPE, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
 
             ::SendDlgItemMessageW(dialog, IDC_RULE_LIST_TYPE, CB_SETCURSEL, state->rule.isWhitelist ? 1 : 0, 0);
+            ::SetDlgItemTextW(dialog, IDC_RULE_COMMENT, state->rule.comment.c_str());
             state->selected = state->rule.conditions.empty() ? -1 : 0;
             Refresh(dialog, state->rule, state->selected);
             return TRUE;
@@ -161,6 +162,7 @@ namespace RuleEditor
                 else conditions.push_back(std::move(condition));
             }
             state->rule.isWhitelist = ::SendDlgItemMessageW(dialog, IDC_RULE_LIST_TYPE, CB_GETCURSEL, 0, 0) == 1;
+            state->rule.comment = Text(::GetDlgItem(dialog, IDC_RULE_COMMENT));
             ::EndDialog(dialog, IDOK);
             return TRUE;
         }

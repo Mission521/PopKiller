@@ -642,6 +642,7 @@ namespace
             for (auto& rule : snapshot)
             {
                 auto description = RuleEditor::Describe(rule);
+                if (!rule.comment.empty()) description += L"（" + rule.comment + L"）";
                 auto listType = rule.isWhitelist ? L"白名单" : L"黑名单";
                 auto origin = rule.fromCommunity ? L"社区" : L"本地";
                 if (!query.empty() && Blocker::Lower(description + L" " + listType + L" " + origin).find(query) == std::wstring::npos)
