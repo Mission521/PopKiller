@@ -15,6 +15,7 @@ namespace AppUpdate
         bool automatic{};
         bool canCheck{};
         bool canUpdate{};
+        bool canInstall{};
     };
 
     // The controller is shared by the window and settings page, and called only on the UI thread.
@@ -23,6 +24,7 @@ namespace AppUpdate
     bool Tick(bool inTray, std::function<bool(std::wstring const&)> const& notify);
     void CheckNow();
     void UpdateNow();
+    void OpenReleases();
     void SetAutomatic(bool enabled);
     View GetView();
 }

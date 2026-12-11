@@ -241,6 +241,12 @@ namespace AppUpdate
             static State state;
             return state;
         }
+
+        void OpenPage(wchar_t const* url)
+        {
+            if (reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr, L"open", url, nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+                GetState().status = L"无法打开浏览器，请访问项目的 GitHub Releases 页面。";
+        }
     }
 
     void Start()
@@ -349,12 +355,12 @@ namespace AppUpdate
         auto& state = GetState();
         if (state.Busy() || !state.available) return;
         if (state.CanInstall()) state.Download(true);
-        else
-        {
-            auto url = state.available->TagPage();
-            if (reinterpret_cast<INT_PTR>(::ShellExecuteW(nullptr, L"open", url.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
-                state.status = L"无法打开浏览器，请访问项目的 GitHub Releases 页面。";
-        }
+        else OpenPage(state.available->TagPage().c_str());
+    }
+
+    void OpenReleases()
+    {
+        OpenPage(ReleasesPage);
     }
 
     void SetAutomatic(bool enabled)
@@ -374,10 +380,12 @@ namespace AppUpdate
     View GetView()
     {
         auto const& state = GetState();
+        bool canInstall = state.CanInstall();
         return { Wide(POPKILLER_VERSION_TEXT), state.status, state.result,
-            state.CanInstall() || (state.installed && !state.available) ? L"立即更新" : L"打开发布页",
+            canInstall || (state.installed && !state.available) ? L"立即更新" : L"打开发布页",
             state.installed, state.automatic,
             !state.Busy() && Now() >= state.limitedUntil,
-            !state.Busy() && state.available.has_value() };
+            !state.Busy() && state.available.has_value(),
+            !state.Busy() && canInstall };
     }
 }
