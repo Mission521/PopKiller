@@ -3,9 +3,11 @@
 
 ## AppSettings.h（配置读写）
 
+配置、规则和标注文件均通过 `UserData::Path()` 定位。受保护的安装使用 `%LOCALAPPDATA%\PopKiller\data`，便携版和旧式安装布局使用程序所在目录。
+
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `IniPath()` | 无 | `std::wstring` | exe 同目录 `winui.ini` 路径 |
+| `IniPath()` | 无 | `std::wstring` | 数据目录中的 `winui.ini` 路径 |
 | `ReadInt(section, key, def)` | 段、键、默认值 | `int` | 读 ini（内存缓存，`WriteInt` 时同步更新；避免定时器高频读盘） |
 | `WriteInt(section, key, value)` | 段、键、值 | `void` | 写 ini |
 
@@ -28,7 +30,7 @@
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `RulesPath()` | 无 | `std::wstring` | exe 同目录 `rules.json` 路径 |
+| `RulesPath()` | 无 | `std::wstring` | 数据目录中的 `rules.json` 路径 |
 | `WStringToUtf8(wstr)` | 宽串 | `std::string` | UTF-8 转换 |
 | `Utf8ToWString(str)` | UTF-8 串 | `std::wstring` | 宽串转换 |
 | `ReadFileToUtf8String(p, out)` | 路径、out | `bool` | 读文件为 UTF-8 |
@@ -43,7 +45,7 @@
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `LabelsPath()` | 无 | `std::wstring` | exe 同目录 `labels.json` 路径 |
+| `LabelsPath()` | 无 | `std::wstring` | 数据目录中的 `labels.json` 路径 |
 | `ExtractField(s, key)` | 日志行、字段名 | `std::wstring` | 从 `key=value` 格式提取字段 |
 | `ParseLine(line)` | 日志行 | `Sample` | 解析日志行为训练样本 |
 | `Load(out)` | out map | `void` | 从 `labels.json` 加载标注（异常时静默） |
@@ -277,6 +279,8 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `SyncPath()` | 无 | `void` | 刷新普通自启的程序路径 |
 
 普通自启使用当前账户的注册表启动项。管理员自启使用绑定该账户的登录任务。程序根据任务描述、启动配置和访问权限确认管理范围，手动任务由 Windows 任务计划程序管理。
+
+管理员自启要求程序位于安装器保护的目录中。保护校验失败时返回 `Step::Unprotected`，保留原自启模式，并提示可使用普通自启。
 
 ## TrayIcon.h（系统托盘）
 
