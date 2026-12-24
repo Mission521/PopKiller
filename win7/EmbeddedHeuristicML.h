@@ -8,6 +8,7 @@ namespace HeuristicML
 
     struct EmbeddedEngine
     {
+        bool Ready() const { return true; }
         bool Init() const { return true; }
 
         bool Predict(HWND hwnd, DWORD eventTime, DWORD previousForegroundPid) const

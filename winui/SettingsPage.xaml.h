@@ -41,6 +41,8 @@ namespace winrt::winui::implementation
 
         void UpdateCheckButton_Click(winrt::Windows::Foundation::IInspectable const&,
             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
+        void UpdateNotesButton_Click(winrt::Windows::Foundation::IInspectable const&,
+            winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void UpdateApplyButton_Click(winrt::Windows::Foundation::IInspectable const&,
             winrt::Microsoft::UI::Xaml::RoutedEventArgs const&);
         void UpdateAutoToggle_Toggled(winrt::Windows::Foundation::IInspectable const&,

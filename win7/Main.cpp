@@ -13,6 +13,7 @@
 #include "RuleEditor.h"
 #include "TrayIcon.h"
 #include "WindowPicker.h"
+#include "LabelStorage.h"
 
 namespace
 {
@@ -31,7 +32,7 @@ namespace
         AutoStartCombo, CloseBehavior, HeuristicMode, Threshold, SaveThreshold, ModelVersion,
         ForceBlock, GameMode, DetailedLog, LogContent, Notification, MachineLearning, CommunityRules,
         UpdateVersion, UpdateStatus, UpdateResult, UpdateCheck, UpdateApply, UpdateAuto, UpdateReleases,
-        RuleFileStatus, ReloadRuleFiles
+        RuleFileStatus, ReloadRuleFiles, AdvancedAdd, DragPick, PickList, MarkPopup, MarkMistake
     };
 
     constexpr wchar_t BlockerSection[] = L"Blocker";
@@ -162,7 +163,7 @@ namespace
             switch (page)
             {
             case Home: RefreshStatus(); break;
-            case Rules: Blocker::ReloadRules(); RefreshRules(); break;
+            case Rules: ApplyAddMode(); Blocker::ReloadRules(); RefreshRules(); break;
             case Log: RefreshLog(); break;
             case Settings: RefreshSettings(); break;
             case Updates: RefreshUpdate(); break;
@@ -227,6 +228,11 @@ namespace
                     FetchCommunity();
                 RefreshRules();
                 break;
+            case AdvancedAdd:
+                AppSettings::WriteInt(BlockerSection, L"AddRuleAdvanced", IsChecked(AdvancedAdd));
+                ApplyAddMode();
+                break;
+            case MarkPopup: case MarkMistake: MarkLog(id == MarkPopup); break;
             case NewRule: SaveRule({}); break;
             case EditRule: EditSelectedRule(); break;
             case DeleteRule: ChangeSelectedRule(true); break;
@@ -442,21 +448,45 @@ namespace
             Label(Home, L"Windows 7 SP1 x64 兼容版", 0, 16, 236, -18);
         }
 
+        static LRESULT CALLBACK DragProc(HWND button, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data)
+        {
+            if (msg == WM_LBUTTONDOWN)
+            {
+                ::SetFocus(button);
+                reinterpret_cast<MainWindow*>(data)->PickRuleWindow(true);
+                return 0;
+            }
+            return ::DefSubclassProc(button, msg, wp, lp);
+        }
+
+        void ApplyAddMode()
+        {
+            bool advanced = IsChecked(AdvancedAdd);
+            ::ShowWindow(Get(NewRule), advanced ? SW_SHOW : SW_HIDE);
+            ::ShowWindow(Get(PickList), advanced ? SW_HIDE : SW_SHOW);
+            ::ShowWindow(Get(DragPick), advanced ? SW_HIDE : SW_SHOW);
+        }
+
         void BuildRules()
         {
             Label(Rules, L"搜索规则", 0, 16, 54, 76);
             Add(Rules, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, RuleSearch, 94, 50, -16, 25, WS_EX_CLIENTEDGE);
-            Button(Rules, L"添加", NewRule, 16, 87, 65);
-            Button(Rules, L"编辑", EditRule, 87, 87, 65);
-            Button(Rules, L"删除", DeleteRule, 158, 87, 65);
-            Button(Rules, L"启用或停用", ToggleRule, 229, 87, 95);
-            Button(Rules, L"拾取窗口", PickWindow, 330, 87, 85);
-            Button(Rules, L"导入", ImportRules, 16, 122, 65);
-            Button(Rules, L"导出", ExportRules, 87, 122, 65);
-            Button(Rules, L"恢复社区规则", RestoreRules, 158, 122, 118);
-            Button(Rules, L"重新读取规则", ReloadRuleFiles, 282, 122, 128);
-            Label(Rules, L"", RuleFileStatus, 421, 86, -16, 65);
-            List(Rules, RuleList, { { L"名单", 76 }, { L"状态", 63 }, { L"来源", 64 }, { L"匹配条件", 575 } }, 158);
+            Button(Rules, L"高级模式", AdvancedAdd, 16, 87, 92, BS_AUTOCHECKBOX);
+            SetChecked(AdvancedAdd, AppSettings::ReadInt(BlockerSection, L"AddRuleAdvanced", 0) == 1);
+            Button(Rules, L"添加规则", NewRule, 116, 87, 93);
+            Combo(Rules, { L"黑名单", L"白名单" }, PickList, 116, 87, 93);
+            Button(Rules, L"拖动选取窗口", DragPick, 215, 87, 122);
+            ::SetWindowSubclass(Get(DragPick), DragProc, 1, reinterpret_cast<DWORD_PTR>(this));
+            Button(Rules, L"点击选取窗口", PickWindow, 343, 87, 122);
+            Button(Rules, L"编辑", EditRule, 16, 122, 65);
+            Button(Rules, L"删除", DeleteRule, 87, 122, 65);
+            Button(Rules, L"启用或停用", ToggleRule, 158, 122, 95);
+            Button(Rules, L"导入", ImportRules, 259, 122, 65);
+            Button(Rules, L"导出", ExportRules, 330, 122, 65);
+            Button(Rules, L"恢复社区规则", RestoreRules, 401, 122, 118);
+            Button(Rules, L"重新读取规则", ReloadRuleFiles, 16, 157, 128);
+            Label(Rules, L"", RuleFileStatus, 151, 157, -16, 41);
+            List(Rules, RuleList, { { L"名单", 76 }, { L"状态", 63 }, { L"来源", 64 }, { L"匹配条件", 575 } }, 201);
         }
 
         void BuildLog()
@@ -468,7 +498,9 @@ namespace
             Button(Log, L"查看详情", LogDetails, 205, 87, 83);
             Button(Log, L"进程加入白名单", WhitelistProcess, 294, 87, 131);
             Button(Log, L"清空", ClearLog, 431, 87, 65);
-            List(Log, LogList, { { L"时间", 155 }, { L"动作", 68 }, { L"进程", 135 }, { L"窗口标题", 360 } }, 124);
+            Button(Log, L"标记为弹窗", MarkPopup, 16, 122, 108);
+            Button(Log, L"标记为误关", MarkMistake, 130, 122, 108);
+            List(Log, LogList, { { L"时间", 155 }, { L"动作", 68 }, { L"标注", 65 }, { L"进程", 135 }, { L"窗口标题", 360 } }, 158);
         }
 
         void BuildSettings()
@@ -502,7 +534,7 @@ namespace
             Label(Updates, L"", UpdateResult, 16, 134, -16, 44);
             Button(Updates, L"检查更新", UpdateCheck, 16, 186, 100);
             Button(Updates, L"立即更新", UpdateApply, 126, 186, 105);
-            Button(Updates, L"打开发布页", UpdateReleases, 241, 186, 105);
+            Button(Updates, L"查看更新内容", UpdateReleases, 241, 186, 105);
             Button(Updates, L"托盘后台自动更新", UpdateAuto, 16, 229, 174, BS_AUTOCHECKBOX);
             Label(Updates, L"隐藏到托盘时安装新版。Windows 可能要求管理员授权。", 0, 16, 268, -16, 44);
         }
@@ -627,10 +659,18 @@ namespace
             FetchCommunity();
         }
 
-        void RefreshRules()
+        static void RestoreScroll(HWND list, int top)
+        {
+            RECT row{};
+            if (top > 0 && ListView_GetItemRect(list, 0, &row, LVIR_BOUNDS))
+                ListView_Scroll(list, 0, (top - ListView_GetTopIndex(list)) * (row.bottom - row.top));
+        }
+
+        void RefreshRules(std::wstring editedKey = {})
         {
             HWND list = Get(RuleList);
             if (!list) return;
+            int top = ListView_GetTopIndex(list);
             auto error = Blocker::RuleLoadError();
             SetText(RuleFileStatus, error.empty() ? L"" : error + L" 规则编辑和社区同步已暂停。");
             ::ShowWindow(Get(ReloadRuleFiles), error.empty() ? SW_HIDE : SW_SHOW);
@@ -638,6 +678,7 @@ namespace
             int selected = ListView_GetNextItem(list, -1, LVNI_SELECTED);
             std::wstring selectionKey = selected >= 0 && static_cast<size_t>(selected) < visibleRules.size() ?
                 Blocker::RuleKey(visibleRules[selected]) : L"";
+            if (!editedKey.empty()) selectionKey = editedKey;
             std::vector<Blocker::Rule> snapshot;
             {
                 std::lock_guard lock(Blocker::RulesMutex);
@@ -663,6 +704,7 @@ namespace
                 }
                 visibleRules.push_back(std::move(rule));
             }
+            RestoreScroll(list, top);
             ::SendMessageW(list, WM_SETREDRAW, TRUE, 0);
             ::InvalidateRect(list, nullptr, TRUE);
         }
@@ -680,6 +722,11 @@ namespace
         void SaveRule(Blocker::Rule rule, std::wstring const& oldKey = {})
         {
             if (!RuleEditor::Edit(window, rule)) return;
+            StoreRule(std::move(rule), oldKey);
+        }
+
+        void StoreRule(Blocker::Rule rule, std::wstring const& oldKey = {})
+        {
             rule.fromCommunity = false;
             auto key = Blocker::RuleKey(rule);
             bool duplicate = false;
@@ -703,7 +750,7 @@ namespace
             if (!saved) Inform(L"无法保存 rules.json。");
             else if (duplicate) Inform(L"已存在相同的规则。");
             else if (missing) Inform(L"原规则已被移除，请刷新后再试。");
-            RefreshRules();
+            RefreshRules(saved && !missing && !duplicate && !oldKey.empty() ? key : L"");
         }
 
         void ChangeSelectedRule(bool remove)
@@ -727,10 +774,25 @@ namespace
             RefreshRules();
         }
 
-        void PickRuleWindow()
+        void PickRuleWindow(bool drag = false)
         {
             WindowPicker::Start(window, [this](WindowPicker::PickResult picked) {
+                if (!picked.hwnd) { Inform(L"目标窗口已失效，请重新选取。"); return; }
                 Blocker::Rule rule;
+                if (!IsChecked(AdvancedAdd))
+                {
+                    if (picked.exe.empty()) { Inform(L"无法识别进程，请改用高级模式。"); return; }
+                    rule.isWhitelist = Selection(Get(PickList)) == 1;
+                    auto prompt = picked.judgement + L"\n进程精确匹配 " + picked.exe +
+                        L"\n将此进程的所有窗口加入" + (rule.isWhitelist ? L"白名单" : L"黑名单") + L"？";
+                    if (::MessageBoxW(window, prompt.c_str(), L"添加规则",
+                        MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONQUESTION) != IDOK) return;
+                    rule.conditions.push_back({ Blocker::RuleField::Exe, Blocker::MatchMode::Exact,
+                        Blocker::Lower(picked.exe) });
+                    StoreRule(std::move(rule));
+                    return;
+                }
+                Inform(picked.judgement);
                 using Field = Blocker::RuleField;
                 for (auto const& [field, value] : { std::pair{ Field::Exe, &picked.exe },
                     { Field::Path, &picked.processPath }, { Field::Title, &picked.title }, { Field::Class, &picked.className } })
@@ -739,7 +801,7 @@ namespace
                         rule.conditions.push_back({ field, Blocker::MatchMode::Exact, Blocker::Lower(*value) });
                 }
                 SaveRule(std::move(rule));
-            });
+            }, drag);
         }
 
         void TransferRules(bool exporting)
@@ -788,6 +850,24 @@ namespace
             RefreshRules();
         }
 
+        void MarkLog(bool popup)
+        {
+            int selected = ListView_GetNextItem(Get(LogList), -1, LVNI_SELECTED);
+            if (selected < 0 || static_cast<size_t>(selected) >= visibleLog.size())
+            {
+                Inform(L"请先选中一条日志。");
+                return;
+            }
+            std::map<std::wstring, SampleLabels::Sample> labels;
+            SampleLabels::Load(labels);
+            auto const& line = visibleLog[selected].line;
+            auto sample = SampleLabels::ParseLine(line);
+            sample.label = popup ? L"popup" : L"notpopup";
+            labels[line] = std::move(sample);
+            if (!SampleLabels::Save(labels)) Inform(L"无法保存标注。");
+            else RefreshLog();
+        }
+
         void RefreshLog()
         {
             HWND list = Get(LogList);
@@ -816,6 +896,12 @@ namespace
                 rows.push_back({ std::move(line), std::move(process) });
             }
             std::reverse(rows.begin(), rows.end());
+            int top = ListView_GetTopIndex(list);
+            int selected = ListView_GetNextItem(list, -1, LVNI_SELECTED);
+            std::wstring selectedLine = selected >= 0 && static_cast<size_t>(selected) < visibleLog.size() ?
+                visibleLog[selected].line : L"";
+            std::map<std::wstring, SampleLabels::Sample> labelsByLine;
+            SampleLabels::Load(labelsByLine);
             visibleLog = std::move(rows);
             ::SendMessageW(list, WM_SETREDRAW, FALSE, 0);
             ListView_DeleteAllItems(list);
@@ -833,8 +919,15 @@ namespace
                     if (row.line.find(L" | result=已关闭 |") != std::wstring::npos) label = L"已关闭";
                     else if (row.line.find(L" | result=已隐藏 |") != std::wstring::npos) label = L"已隐藏";
                 }
-                InsertRow(list, index++, { row.line.substr(0, 19), label, row.exe, title });
+                auto mark = labelsByLine.find(row.line);
+                auto text = mark == labelsByLine.end() ? L"" : mark->second.label == L"popup" ? L"弹窗" : L"误关";
+                InsertRow(list, index, { row.line.substr(0, 19), label, text, row.exe, title });
+                if (row.line == selectedLine)
+                    ListView_SetItemState(list, index, LVIS_SELECTED | LVIS_FOCUSED, LVIS_SELECTED | LVIS_FOCUSED);
+                ++index;
             }
+            RestoreScroll(list, top);
+            RestoreScroll(list, top);
             ::SendMessageW(list, WM_SETREDRAW, TRUE, 0);
             ::InvalidateRect(list, nullptr, TRUE);
         }

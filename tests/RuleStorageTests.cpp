@@ -1,5 +1,8 @@
 // Build with the same flags as BlockConfirmationTests.cpp and run from a disposable directory.
 #include "PopupBlocker.h"
+#include "LabelStorage.h"
+#include "WindowPicker.h"
+#include "ReleaseDownload.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -41,6 +44,25 @@ int main()
         const auto backup = path + L".bak";
         Require(GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES &&
             GetFileAttributesW(backup.c_str()) == INVALID_FILE_ATTRIBUTES, "use a clean test directory");
+        Require(B::kFullscreenPollIntervalMs == 250, "fullscreen polling");
+        Require(AppUpdate::Retryable(ERROR_WINHTTP_CONNECTION_ERROR) &&
+            AppUpdate::Retryable(ERROR_WINHTTP_TIMEOUT) &&
+            !AppUpdate::Retryable(ERROR_WINHTTP_SECURE_FAILURE) &&
+            !AppUpdate::Retryable(ERROR_WINHTTP_SECURE_INVALID_CA), "network retry policy");
+        Require(!WindowPicker::detail::IsPickerTarget(nullptr, POINT{}), "invalid picker target");
+        Require(GetFileAttributesW(SampleLabels::LabelsPath().c_str()) == INVALID_FILE_ATTRIBUTES,
+            "test requires empty labels");
+        std::map<std::wstring, SampleLabels::Sample> labels;
+        std::wstring line = L"2026-12-01 12:34:00 action=block | reason=heuristic(52) | title=测试 | class=Ad | exe=test.exe";
+        for (auto label : { L"popup", L"notpopup" }) {
+            auto sample = SampleLabels::ParseLine(line);
+            sample.label = label;
+            labels[line] = sample;
+            Require(SampleLabels::Save(labels), "save label");
+            SampleLabels::Load(labels);
+            Require(labels.size() == 1 && labels.at(line).label == label &&
+                labels.at(line).exe == L"test.exe" && labels.at(line).score == 52, "label roundtrip");
+        }
         Require(B::ReloadRules() && B::Rules.size() == 4, "first run defaults");
 
         const std::string rules = R"({"rules":[{"list":"W","field":"exe","mode":"exact","pattern":"allow.exe"},

@@ -360,7 +360,8 @@ namespace AppUpdate
 
     void OpenReleases()
     {
-        OpenPage(ReleasesPage);
+        auto& state = GetState();
+        OpenPage(state.available ? state.available->TagPage().c_str() : ReleasesPage);
     }
 
     void SetAutomatic(bool enabled)

@@ -127,12 +127,12 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `ShouldFetchCommunityRules()` | 无 | `bool` | 是否需要拉取：从未成功、或上次成功超过 12 小时才返回 true（进入拦截页时用它节流） |
 | `CommunityRulesStatusText()` | 无 | `std::wstring` | 跳过拉取时页面显示的状态文案（刚刚 / N 小时前检查过更新） |
 | `FetchModelUpdateCheckAsync()` | 无 | `IAsyncAction` | 抓远端 `StaticML/popup_models.json` 与本地模型版本比较；结果经 `ModelUpdateCheckCallback(state,remote,local,msg)`（0 已最新/1 有更新/-1 失败） |
-| `ApplyModelUpdateAsync()` | 无 | `IAsyncAction` | 下载 rf/lr 模型，按清单 `sha256` 校验后写入 exe 同级 `StaticML\` 并重载 ML；结果经 `ModelUpdateApplyCallback(ok,msg)` |
+| `ApplyModelUpdateAsync()` | 无 | `IAsyncAction` | 下载 rf/lr 模型，按清单 `sha256` 校验后写入数据目录的 `StaticML\` 并重载 ML；结果经 `ModelUpdateApplyCallback(ok,msg)` |
 | `Start()` | 无 | `void` | 启动钩子线程（`Running` 置位） |
 | `Stop()` | 无 | `void` | `WM_QUIT` + join 线程 |
 | `PauseForMinutes(minutes)` | 分钟数 | `void` | 暂停拦截指定分钟，后台线程自动恢复 |
 | `ResumeNow()` | 无 | `void` | 立即恢复拦截（取消暂停） |
-| `InFullscreenGame()` | 无 | `bool` | 只读全屏缓存；缓存由工作线程刷新（游戏模式开启时 1s、关闭时 5s 一次 `SHQueryUserNotificationState`，**且**前台窗口须铺满屏幕，见 `ForegroundCoversMonitor`），避免 out-of-context 回调读到弹窗切换后的前台状态 |
+| `InFullscreenGame()` | 无 | `bool` | 只读全屏缓存；缓存由工作线程刷新（游戏模式开启时 250ms，SHOW 事件到达且全屏缓存为假时补采样、关闭时 5s 一次 `SHQueryUserNotificationState`，**且**前台窗口须铺满屏幕，见 `ForegroundCoversMonitor`），避免 out-of-context 回调读到弹窗切换后的前台状态 |
 | `ForegroundCoversMonitor()` | 无 | `bool` | 前台窗口矩形须 ≥ 所在显示器 95%×95%，用于剔除启动画面、繁忙态、演示模式等 `QUNS_*` 误报 |
 | `WinEventProc(hook, event, hwnd, idObject, idChild, thread, time)` | 事件参数 | `void` | 过滤并评估目标窗口，发起拦截并等待定时复查。游戏模式尝试恢复全屏窗口的焦点 |
 
@@ -229,16 +229,15 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
 | `GetInstance()` | 无 | `MLEngine&` | 单例 |
-| `IsEnabled()` | 无 | `bool` | 模型是否加载成功 |
-| `EnsureLoaded()` | 无 | `bool` | 首次调用时加载两个 ONNX 模型 |
+| `Ready()` | 无 | `bool` | 模型是否加载成功 |
+| `Init()` | 无 | `bool` | 首次调用时加载两个 ONNX 模型 |
 | `Predict(hwnd, evTime, prevForegroundPid)` | 句柄、事件时间、前一前台 pid | `bool` | 双模型 AND 投票：true=弹窗 |
 | `ExtractFeatures(hwnd, features&)` | 句柄、特征数组(out) | `bool` | 提取 27 维特征到 float 数组 |
 | `StaticModelVersion()` | 无 | `std::wstring` | 只读 `StaticML/popup_models.json` 的版本号（不加载 ONNX） |
-| `Version()` | 无 | `std::wstring` | 已加载模型的版本号（来自清单，用于展示/日志） |
 | `Reload()` | 无 | `void` | 模型文件更新后重置会话并重新加载 |
 
 全局状态：`GOOD_EXES`（27 个正常软件白名单数组）。
-模型文件：`popup_rf.onnx`（随机森林）、`popup_lr.onnx`（逻辑回归），位于 `StaticML\` 目录。
+模型文件：`popup_rf.onnx`（随机森林）、`popup_lr.onnx`（逻辑回归），受保护安装复制到 `%LOCALAPPDATA%\PopKiller\data\StaticML`，仅补齐缺失文件。更新时先验证两个文件的 SHA-256，再替换文件并重载。Win7 从相同模型生成 C++ 参数，不加载外部 ONNX。
 
 ## FilePicker.h（公共文件选择器）
 
@@ -247,28 +246,38 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `GetAppHwnd()` | 无 | `HWND` | 获取主窗口句柄（通过 App::window） |
 | `PickJsonFile(save)` | true=保存 false=打开 | `std::wstring` | 弹出 JSON 文件选择对话框，取消返回空串 |
 
+## 两版共用的更新检查与日志标注
+
+程序从 `Mission521/PopKiller` 获取发布信息。WinHTTP 使用系统代理，连接、发送、接收超时各 15 秒，瞬时连接故障最多重试三次。HTTP 限流仍按响应头退避。查看更新内容优先打开已发现版本的标签页。
+
+Win7 与 WinUI 都按原始日志行保存 `popup` 或 `notpopup`。标注后恢复列表位置。Win7 普通选取需确认名单和进程，高级模式进入规则编辑器。两版共用 `Blocker/AddRuleAdvanced`。
+
 ## WindowPicker.h（窗口拾取）
+
+不创建全屏覆盖窗口（避免触发系统全屏应用检测导致任务栏/勿扰模式切换），改用 `WH_MOUSE_LL` + `WH_KEYBOARD_LL` 低级钩子跟踪指针；只显示目标大小的置顶高亮框与跟随光标的十字准星小窗，全程不切前台/不抢焦点。
 
 ### detail 命名空间
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `FrameProc(h, msg, wp, lp)` | 消息 | `LRESULT` | DefWindowProc |
-| `EnsureFrame()` | 无 | `void` | 建穿透蓝框层 |
-| `PaintFrame()` | 无 | `void` | UpdateLayeredWindow 画蓝边 |
-| `MoveFrame()` | 无 | `void` | 蓝框贴合 `TargetHwnd` |
-| `EnsureOverlay()` | 无 | `void` | 全屏遮罩（alpha=10） |
-| `Teardown(commit)` | 是否提交 | `void` | 隐藏窗口、释放捕获/热键；commit 时填 `PickResult` 回调 |
-| `OverlayProc(h, msg, wp, lp)` | 消息 | `LRESULT` | 移动高亮/左键提交/右键·ESC 取消 |
+| `FrameProc(h, msg, wp, lp)` | 消息 | `LRESULT` | 处理 `WM_APP+1` 投递的选中结果（`DeliverPending`），其余 `DefWindowProc` |
+| `EnsureFrame()` / `PaintFrame()` / `MoveFrame()` | 无 | `void` | 建/画/定位目标高亮框（置顶、点击穿透、不激活） |
+| `EnsureCross()` / `PaintCross()` / `MoveCross(pt)` | 指针坐标 | `void` | 建 40×40 跟随光标的十字准星小窗（首次绘制缓存，之后仅 `SetWindowPos` 移动） |
+| `IsPickerTarget(h, pt)` | 窗口、坐标 | `bool` | 目标过滤：可见/未最小化/未禁用/不含 `WS_EX_TRANSPARENT`、非本进程/桌面/Shell、矩形包含该点、通过 `PopupBlocker::detail::IsInfraWindow` 基础设施硬过滤 |
+| `FindTargetAtPoint(pt)` | 指针坐标 | `HWND` | `WindowFromPoint` 快速路径；命中基础设施/自身时按 Z 序向下找第一个有效窗口 |
+| `UpdateTarget(pt)` | 指针坐标 | `void` | 悬停窗口未变时快速返回，否则重找目标并移动高亮框 |
+| `Finish(commit)` | 是否提交 | `void` | 摘钩/隐藏高亮框与十字、复位状态；commit 时经 `WM_APP+1` 投递结果（避免在钩子回调里改 XAML） |
+| `MouseProc(nCode, wp, lp)` | 低级鼠标事件 | `LRESULT` | 移动更新目标/十字；点击模式左键按下提交并吞掉该点击；拖动模式左键松开提交；右键取消 |
+| `KeyProc(nCode, wp, lp)` | 低级键盘事件 | `LRESULT` | ESC 取消并吞掉按键 |
 
 ### 公共函数
 
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
-| `Start(mainHwnd, cb)` | 主窗口句柄、回调 | `void` | 显示遮罩、注册 ESC 热键、SetCapture |
-| `Cancel()` | 无 | `void` | `Teardown(false)` |
+| `Start(mainHwnd, cb, drag=false)` | 主窗口句柄、回调、是否拖动模式 | `void` | 安装低级鼠标/键盘钩子；拖动模式要求左键仍按住 |
+| `Cancel()` | 无 | `void` | `Finish(false)`，摘钩并隐藏 |
 
-输出结构：`PickResult{ exe, processPath, title, className }`。
+输出结构：`PickResult{ exe, processPath, title, className, hwnd, judgement }`。
 
 ## AutoStart.h（开机自启）
 
@@ -362,7 +371,12 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | `PromptConflictEdit(real)` | 真实索引 | `IAsyncAction` | 弹「规则冲突」确认框；确认后重置添加栏并打开冲突规则的编辑框 |
 | `DeleteRule_Click(sender, args)` | 按钮 | `void` | 经 `m_visibleIndex` 映射删除 |
 | `RuleToggle_Toggled(sender, args)` | 行内开关 | `void` | 按 `Tag` 定位真实规则并翻转 `enabled`（`MutateRules` 持久化 + 重建索引），停用不删除 |
-| `Pick_Click(sender, args)` | 按钮 | `void` | 启动拾取器，回填输入框与 PickInfo |
+| `Pick_Click(sender, args)` | 按钮 | `void` | 高级模式「选取窗口」：启动点击拾取器，回填输入框与 PickInfo（含启发式评分/ML 判定） |
+| `AdvancedMode_Changed(sender, args)` | 复选框 | `void` | 切换普通/高级添加模式，写 `Blocker/AddRuleAdvanced` 并应用显隐 |
+| `ApplyAddRuleMode()` | 无 | `void` | 按 `m_advancedAdd` 显隐条件编辑/注释/选取按钮与普通模式拖动面板，清空临时条件与 PickInfo |
+| `DragPick_PointerPressed(sender, args)` | 指针事件 | `void` | 普通模式按住拖动按钮：确认左键按下并延后一帧启动拖动选窗 |
+| `BeginSimpleDragPick()` | 无 | `void` | 确认左键仍按住，调用 `WindowPicker::Start(..., drag=true)` |
+| `ApplySimplePick(exe, title, judgement)` | 进程名、标题、评分与判定 | `void` | 普通模式回填「进程 精确」单条件并显示识别结果 |
 | `SearchInput_TextChanged(sender, args)` | 文本 | `void` | 记录待应用搜索词，200ms 防抖后 `RefreshList`（避免每敲一键重建所有行） |
 | `OpenIO_Click(sender, args)` | 按钮 | `void` | 导航到规则导入导出页 |
 
@@ -404,8 +418,8 @@ MutateRules([&](std::vector<Rule>& rules, std::vector<std::wstring>&) {
 | 函数 | 输入 | 输出 | 说明/副作用 |
 |---|---|---|---|
 | `ReloadFromFile()` | 无 | `void` | 从当天的拦截日志逐行解析并按「动作\|原因\|进程\|标题」聚合为 `LogGroup`；把 `m_lastFileSize` 对齐到已消费字节（空文件归零，避免清空/轮转后增量失配） |
-| `ApplyFilter()` | 无 | `void` | 按当前结果标签+依据标签+搜索词过滤分组，重建卡片列表 |
-| `Load(force)` | `bool`（默认 `false`） | `void` | 先 `FlushLog`；`force` 为真或文件写入时间变化时重载并应用过滤。清空/轮转/标注/刷新等主动场景传 `true`，不靠改 `m_lastWrite` 触发重载 |
+| `ApplyFilter(keepScroll)` | 是否保持滚动位置 | `void` | 按当前结果标签+依据标签+搜索词过滤分组，重建卡片列表 |
+| `Load(force, keepScroll)` | 强制刷新、保持滚动位置（默认均为 `false`） | `void` | 先 `FlushLog`；`force` 为真或文件写入时间变化时重载并应用过滤。清空/轮转/标注/刷新等主动场景传 `true`，不靠改 `m_lastWrite` 触发重载 |
 | `Filter_Changed(sender, args)` | 下拉 | `void` | 切换结果/依据筛选→ApplyFilter |
 | `Search_Changed(sender, args)` | 文本 | `void` | 更新搜索词→ApplyFilter |
 | `Timer_Tick(sender, args)` | 定时器 | `void` | 自动刷新日志（1 秒间隔；日志含焦点窃取等事件） |

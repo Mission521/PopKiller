@@ -1,5 +1,6 @@
 // Windows console test. Build with POPKILLER_WIN7 and the generated Win7 model header.
 #include "PopupBlocker.h"
+#include "WindowPicker.h"
 #include <sddl.h>
 #include <stdexcept>
 #include <iostream>
@@ -50,6 +51,37 @@ namespace {
                 D::CheckPendingBlocks();
             else DispatchMessageW(&msg);
         }
+    }
+
+    void TestPickerDelivery() {
+        namespace P = WindowPicker::detail;
+        Fixture fixture{ Behaviour::Hide };
+        auto hwnd = Open(fixture, L"picker");
+        Require(!P::IsPickerTarget(hwnd, POINT{ 20, 20 }), "picker must skip its own windows");
+        P::EnsureFrame();
+        Require(P::FrameHwnd != nullptr, "picker dispatch window");
+        int callbacks = 0;
+        bool valid = false;
+        auto queue = [&] {
+            P::OnPicked = [&](WindowPicker::PickResult result) {
+                ++callbacks;
+                valid = result.hwnd == hwnd && !result.judgement.empty();
+            };
+            P::TargetHwnd = hwnd;
+            P::Finish(true);
+        };
+        queue();
+        Require(callbacks == 0, "picker invoked UI inside hook");
+        Pump();
+        Require(callbacks == 1 && valid, "picker did not deliver score");
+        queue();
+        WindowPicker::Cancel();
+        Pump();
+        Require(callbacks == 1, "cancelled picker delivered result");
+        queue();
+        DestroyWindow(hwnd);
+        Pump();
+        Require(callbacks == 2 && !valid, "destroyed target must not populate a rule");
     }
 
     void WaitForConfirmation() {
@@ -198,6 +230,7 @@ int wmain(int argc, wchar_t** argv) {
         cls.lpfnWndProc = FixtureProc;
         cls.lpszClassName = L"PopKillerFixture";
         Require(RegisterClassW(&cls) != 0, "register test window");
+        TestPickerDelivery();
         TestWindow(Behaviour::Close);
         TestWindow(Behaviour::Hide);
         TestWindow(Behaviour::ReappearOnce);

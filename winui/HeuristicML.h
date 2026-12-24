@@ -5,10 +5,12 @@
 #include <array>
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <fstream>
 #include <iterator>
 #include <onnxruntime_cxx_api.h>
 #include "HeuristicFeatures.h"
+#include "UserData.h"
 
 namespace HeuristicML
 {
@@ -32,13 +34,17 @@ namespace HeuristicML
         return std::wstring(v.begin(), v.end());
     }
 
-    // 只读 StaticML/popup_models.json 的版本号，不加载 ONNX（供设置页展示）。
+    // 模型目录统一在数据目录（与日志/规则同处）；首次调用时由 UserData 从程序目录复制一份
+    inline std::wstring ActiveModelDirectory()
+    {
+        return UserData::ModelDirectory();
+    }
+
+    // 只读 popup_models.json 的版本号，不加载 ONNX（供设置页展示）。
     inline std::wstring StaticModelVersion()
     {
-        std::wstring dir = GetSelfPath();
-        auto pos = dir.find_last_of(L"\\/");
-        if (pos != std::wstring::npos) dir = dir.substr(0, pos + 1);
-        return ReadModelVersion(dir + L"StaticML\\popup_models.json");
+        auto dir = ActiveModelDirectory();
+        return dir.empty() ? std::wstring{} : ReadModelVersion(dir + L"\\popup_models.json");
     }
 
     // ONNX 静态 ML 引擎：持有 rf/lr 两个会话；未加载（缺模型、维度不符、加载异常）即禁用 ML。
@@ -49,10 +55,15 @@ namespace HeuristicML
         bool m_warned = false;
         std::wstring m_version;   // 来自 StaticML/popup_models.json，用于展示/日志
 
-        std::wstring const& Version() const { return m_version; }
+        mutable std::recursive_mutex mutex;
+        bool Ready() const {
+            std::lock_guard lock(mutex);
+            return sessionRf && sessionLr;
+        }
 
         // 模型文件更新后重载：重置会话并重新 Init。
         void Reload() {
+            std::lock_guard lock(mutex);
             sessionRf.reset();
             sessionLr.reset();
             m_version.clear();
@@ -68,6 +79,7 @@ namespace HeuristicML
 
         // 从 StaticML 加载 popup_rf.onnx / popup_lr.onnx 并校验输入维度为 kFeatureCount（27）；失败则告警并禁用 ML。
         bool Init() {
+            std::lock_guard lock(mutex);
             if (sessionRf || sessionLr) return true;
 
             const OrtApiBase* base = OrtGetApiBase();
@@ -78,12 +90,14 @@ namespace HeuristicML
 
             if (!env) env = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_WARNING, "PopKillerML");
 
-            std::wstring dir = GetSelfPath();
-            auto pos = dir.find_last_of(L"\\/");
-            dir = dir.substr(0, pos + 1) + L"StaticML\\";
+            std::wstring const dir = ActiveModelDirectory();
+            if (dir.empty()) {
+                WarnOnce(L"数据目录不可用，静态ML启发已禁用。");
+                return false;
+            }
 
-            std::wstring rfPath = dir + L"popup_rf.onnx";
-            std::wstring lrPath = dir + L"popup_lr.onnx";
+            std::wstring rfPath = dir + L"\\popup_rf.onnx";
+            std::wstring lrPath = dir + L"\\popup_lr.onnx";
             if (::GetFileAttributesW(rfPath.c_str()) == INVALID_FILE_ATTRIBUTES ||
                 ::GetFileAttributesW(lrPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
                 std::wstring msg = L"ML 模型文件缺失，静态ML启发已禁用：\n" + rfPath + L"\n" + lrPath;
@@ -100,13 +114,15 @@ namespace HeuristicML
 
                 // 模型输入维度必须与 kFeatureCount 一致，否则禁用（避免形状不匹配静默失败）
                 auto shape = sessionRf->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
-                if (shape.size() != kTensorRank || shape[1] != static_cast<int64_t>(kFeatureCount)) {
+                auto lrShape = sessionLr->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
+                if (shape.size() != kTensorRank || shape[1] != static_cast<int64_t>(kFeatureCount) ||
+                    lrShape.size() != kTensorRank || lrShape[1] != static_cast<int64_t>(kFeatureCount)) {
                     sessionRf.reset();
                     sessionLr.reset();
                     WarnOnce(L"ML 模型特征维度与当前版本不一致，请重新训练/更新模型；静态ML启发已禁用。");
                     return false;
                 }
-                m_version = ReadModelVersion(dir + L"popup_models.json");
+                m_version = ReadModelVersion(dir + L"\\popup_models.json");
                 if (!m_version.empty()) {
                     std::wstring vmsg = L"[PopKiller] ML 模型版本: " + m_version;
                     ::OutputDebugStringW(vmsg.c_str());
@@ -151,6 +167,7 @@ namespace HeuristicML
 
         // 组装 27 维特征（下标契约见上方 enum）交 rf、lr 两模型推理，二者都为 1 才返回 true；未加载则返回 false。
         bool Predict(HWND hwnd, DWORD evTime, DWORD prevForegroundPid = 0) {
+            std::lock_guard lock(mutex);
             if (!sessionRf || !sessionLr) return false;
 
             auto features = ExtractFeatures(hwnd, evTime, prevForegroundPid);

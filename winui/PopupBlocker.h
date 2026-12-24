@@ -50,7 +50,7 @@ namespace PopupBlocker
     inline constexpr size_t kWildcardMaxLen = 128;               // 通配符模式最大长度
     inline constexpr size_t kWildcardMaxStars = 16;              // 通配符 * 数量上限
     inline constexpr size_t kSha256HexLen = 64;                  // SHA256 十六进制串长度
-    inline constexpr UINT kFullscreenPollIntervalMs = 1000;      // 全屏状态轮询间隔
+    inline constexpr UINT kFullscreenPollIntervalMs = 250;       // 全屏状态轮询间隔（游戏模式下的响应上限）
     inline constexpr DWORD kReadyWaitMs = 2000;                  // 等待工作线程就绪超时
     inline constexpr int kMsPerMinute = 60000;                   // 每分钟毫秒数
     inline constexpr unsigned long long kNewlyCreatedWindowMs = 5000;   // 新创建进程判定窗口
@@ -644,24 +644,11 @@ namespace PopupBlocker
 
     // ===== ML 模型在线更新（复用社区规则的 GitHub raw 拉取/校验方式）=====
 
+    // 模型在线更新的写入位置：受保护安装写程序目录会失败，统一写数据目录（加载时优先读它）
     inline std::wstring ModelDir()
     {
-        std::wstring p = GetSelfPath();
-        auto pos = p.find_last_of(L"\\/");
-        if (pos == std::wstring::npos) return L"StaticML\\";
-        return p.substr(0, pos + 1) + L"StaticML\\";
-    }
-
-    inline bool WriteFileBytes(std::wstring const& path, std::string const& bytes)
-    {
-        HANDLE h = ::CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
-            FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (h == INVALID_HANDLE_VALUE) return false;
-        DWORD wrote = 0;
-        bool ok = bytes.empty() ||
-            (::WriteFile(h, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) && wrote == bytes.size());
-        ::CloseHandle(h);
-        return ok;
+        auto dir = UserData::ModelDirectory();
+        return dir.empty() ? std::wstring{} : dir + L"\\";
     }
 
     // "YY.MM.N" → (yy,mm,n)
@@ -718,13 +705,9 @@ namespace PopupBlocker
         SafeInvoke(ModelUpdateCheckCallback, state, remote, local, msg);
     }
 
-    // 下载 popup_rf/lr.onnx + 清单，按清单内 sha256 校验后写入 exe 同级 StaticML\ 并重载 ML。
+    // 下载 popup_rf/lr.onnx + 清单，按清单内 sha256 校验后写入数据目录 StaticML\ 并重载 ML。
     inline winrt::Windows::Foundation::IAsyncAction ApplyModelUpdateAsync()
     {
-        if (UserData::IsProtectedInstall() && !IsProcessElevated()) {
-            SafeInvoke(ModelUpdateApplyCallback, false, std::wstring(L"请以管理员身份运行 PopKiller 后更新模型。"));
-            co_return;
-        }
         using namespace winrt::Windows::Web::Http;
         bool ok = false;
         std::wstring msg;
@@ -747,11 +730,19 @@ namespace PopupBlocker
                 }
                 else {
                     std::wstring dir = ModelDir();
-                    ::CreateDirectoryW(dir.c_str(), nullptr);
+                    auto version = Utf8ToWString(j.value("version", ""));
+                    auto current = HeuristicML::StaticModelVersion();
+                    if (version.empty() || (!current.empty() && !ModelVersionGreater(version, current))) {
+                        SafeInvoke(ModelUpdateApplyCallback, false, std::wstring(L"未发现更高版本的模型。"));
+                        co_return;
+                    }
+                    std::vector<std::pair<std::wstring, std::string>> updates;
                     struct MF { const wchar_t* name; const char* key; };
                     const MF files[] = { { L"popup_rf.onnx", "rf" }, { L"popup_lr.onnx", "lr" } };
-                    bool allOk = true;
+                    bool allOk = !dir.empty();
+                    if (!allOk) msg = L"模型目录不可用";
                     for (auto const& f : files) {
+                        if (!allOk) break;
                         std::string expect = j["sha256"].value(f.key, "");
                         HttpResponseMessage r = co_await client.GetAsync(
                             winrt::Windows::Foundation::Uri(base + f.name + tick));
@@ -762,16 +753,42 @@ namespace PopupBlocker
                         if (expect.size() != kSha256HexLen || Sha256Hex(buf) != Utf8ToWString(expect)) {
                             msg = std::wstring(f.name) + L" SHA256 校验失败"; allOk = false; break;
                         }
-                        std::string bytes(reinterpret_cast<char const*>(buf.data()), buf.Length());
-                        if (!WriteFileBytes(dir + f.name, bytes)) {
-                            msg = L"写入失败（目录不可写？）"; allOk = false; break;
-                        }
+                        updates.emplace_back(dir + f.name, std::string(reinterpret_cast<char const*>(buf.data()), buf.Length()));
                     }
                     if (allOk) {
-                        WriteFileBytes(dir + L"popup_models.json", mbody);
-                        HeuristicML::GetInstance().Reload();
-                        ok = true;
-                        msg = Utf8ToWString(j.value("version", ""));
+                        // 两个模型全部校验通过后再替换，清单最后发布。写入或加载失败则恢复旧文件。
+                        updates.emplace_back(dir + L"popup_models.json", std::move(mbody));
+                        std::vector<std::pair<bool, std::string>> originals;
+                        for (auto const& entry : updates) {
+                            std::string bytes;
+                            DWORD error{};
+                            bool exists = ReadFileToUtf8String(entry.first, bytes, FILE_SHARE_READ, &error);
+                            if (!exists && error != ERROR_FILE_NOT_FOUND) { allOk = false; break; }
+                            originals.emplace_back(exists, std::move(bytes));
+                        }
+                        size_t written = 0;
+                        if (allOk) {
+                            for (auto const& entry : updates) {
+                                if (!WriteUtf8StringToFile(entry.first, entry.second)) break;
+                                ++written;
+                            }
+                        }
+                        auto& engine = HeuristicML::GetInstance();
+                        if (written == updates.size()) {
+                            engine.Reload();
+                            ok = engine.Ready();
+                        }
+                        if (!ok) {
+                            bool restored = true;
+                            while (written) {
+                                auto const& path = updates[--written].first;
+                                auto const& old = originals[written];
+                                if (old.first ? !WriteUtf8StringToFile(path, old.second) : !::DeleteFileW(path.c_str()))
+                                    restored = false;
+                            }
+                            engine.Reload();
+                            msg = restored ? L"模型更新失败，已保留原模型。" : L"模型还原失败，请检查数据目录。";
+                        } else msg = version;
                     }
                 }
             }
@@ -1210,7 +1227,7 @@ namespace PopupBlocker
         inline bool IsFocusSteal(HWND hwnd)
         {
             return GameMode && InFullscreenGame() && hwnd != LastFullscreenHwnd &&
-                !IsInfraWindow(hwnd) && IsNewlyCreated(hwnd) && Match(hwnd) != kFlagWhite;
+                IsNewlyCreated(hwnd) && !IsInfraWindow(hwnd) && Match(hwnd) != kFlagWhite;
         }
 
         // 待确认窗口和定时器只由 WinEvent 消息线程访问。
@@ -1421,6 +1438,9 @@ namespace PopupBlocker
         // 全屏游戏期间：仅当拦截引擎运行时，刚创建、非白名单的进程抢夺前台/新建可见顶层窗
         // → 焦点窃取，直接拦截（静默，不弹通知）。SHOW 分支抢在激活前隐藏，降低游戏退出全屏概率；
         // 拦截后尝试把前台还给游戏。
+        // 刚进入全屏时，显示事件可能先于下一次轮询。
+        if (Running.load() && GameMode && idEvent == EVENT_OBJECT_SHOW && !InFullscreenGame())
+            detail::UpdateFullscreenState();
         bool game = detail::IsFocusSteal(hwnd);
         detail::EventVerdict v;
         if (game) {

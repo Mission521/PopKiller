@@ -20,15 +20,23 @@
 
 1. **Fork 仓库**：点击页面右上角的 "Fork" 按钮，将仓库克隆到你的账号下。
 2. **编辑规则**：在 Fork 后的仓库中，编辑根目录下的 `community_rules.json` 文件。请参考现有的格式添加你的规则。
-3. **更新校验文件（关键步骤）**：修改规则后，务必运行 `community_rules_sha256_updata.bat`（或执行 `scripts/Update-CommunitySha.ps1`）来更新 SHA256 校验文件。
+3. **核对 SHA-256**。推送到 `master` 后，社区规则工作流自动更新校验文件。PR 只校验，不写回。若校验失败，请将日志中 `Expected` 后面的完整值写入 `community_rules_sha256`，或在仓库根目录运行以下 PowerShell 命令后一起提交。
+
+   ```powershell
+   $hash = (Get-FileHash community_rules.json -Algorithm SHA256).Hash.ToLowerInvariant()
+   Set-Content community_rules_sha256 "SHA256:$hash" -Encoding ascii -NoNewline
+   ```
+
 4. **提交 PR**：提交 Pull Request，并在描述中详细说明：
    - 规则对应的弹窗来源（如：某软件、某网页）。
    - 你对该规则的测试验证情况。
-5. **等待审核**：审核通过合并后，所有 PopKiller 用户将在下次启动时自动获取该新规则。
+5. **等待审核**：本分支使用上游社区规则源，规则经上游合并并通过校验后才会自动分发。
 
 > **提示**：`community_rules.json` 的格式与本地 `rules.json` 一致，具体字段说明请参考主 README 中的“规则格式”章节。
 
 ### 2. 提供训练样本流程
+
+Windows 7 可在日志页选中记录并标注，结果保存在数据目录的 `labels.json`。下面的导出步骤适用于 WinUI。
 
 1. 打开 PopKiller，进入**日志页**。
 2. 找到被误关的弹窗，或需要标注的弹窗，右键点击。

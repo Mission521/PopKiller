@@ -1,0 +1,55 @@
+name: Community rules SHA-256
+
+on:
+  push:
+    branches: [master]
+    paths: [community_rules.json, community_rules_sha256, .github/workflows/community-rules.yml]
+  pull_request:
+    paths: [community_rules.json, community_rules_sha256, .github/workflows/community-rules.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      mismatch: ${{ steps.digest.outputs.mismatch }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - id: digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected="SHA256:$(sha256sum community_rules.json | cut -d' ' -f1)"
+          if [[ "$(cat community_rules_sha256 || true)" != "$expected" ]]; then
+            echo "Expected $expected"
+            echo "mismatch=true" >> "$GITHUB_OUTPUT"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_REF" != refs/heads/master ]]; then
+              exit 1
+            fi
+          fi
+
+  update:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master' && needs.check.outputs.mismatch == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: master
+      - name: Update the digest for the current master
+        run: |
+          set -euo pipefail
+          printf 'SHA256:%s' "$(sha256sum community_rules.json | cut -d' ' -f1)" > community_rules_sha256
+          git add community_rules_sha256
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "同步社区规则 SHA-256"
+          git push --no-follow-tags origin HEAD:master

@@ -5,6 +5,7 @@
 #include "App.xaml.h"
 #include "RuleIOPage.xaml.h"
 #include <microsoft.ui.xaml.window.h>
+#include <winrt/Microsoft.UI.Input.h>
 #include <algorithm>
 #if __has_include("PopupBlockerPage.g.cpp")
 #include "PopupBlockerPage.g.cpp"
@@ -93,6 +94,12 @@ namespace winrt::winui::implementation
         this->NavigationCacheMode(Navigation::NavigationCacheMode::Disabled);
 
         AddConditionRow(false, ConditionItem{});
+
+        // 添加规则模式：默认普通（拖动选取），勾选「高级模式」恢复完整条件编辑
+        m_advancedAdd = AppSettings::ReadInt(L"Blocker", L"AddRuleAdvanced", 0) == 1;
+        AdvancedModeCheck().IsChecked(box_value(m_advancedAdd)
+            .try_as<winrt::Windows::Foundation::IReference<bool>>());
+        ApplyAddRuleMode();
 
         m_statusTimer = DispatcherTimer();
         m_statusTimer.Interval(std::chrono::milliseconds{ kStatusTimerMs });
@@ -404,8 +411,85 @@ namespace winrt::winui::implementation
         AddConditionRow(false, ConditionItem{});
     }
 
-    void PopupBlockerPage::ReloadRulesFromEngine()
+    void PopupBlockerPage::AdvancedMode_Changed(IInspectable const&, RoutedEventArgs const&)
     {
+        auto ref = AdvancedModeCheck().IsChecked();
+        m_advancedAdd = ref ? ref.GetBoolean() : false;
+        AppSettings::WriteInt(L"Blocker", L"AddRuleAdvanced", m_advancedAdd ? 1 : 0);
+        ApplyAddRuleMode();
+    }
+
+    void PopupBlockerPage::ApplyAddRuleMode()
+    {
+        bool adv = m_advancedAdd;
+        AddConditionButton().Visibility(adv ? Visibility::Visible : Visibility::Collapsed);
+        AddConditionsPanel().Visibility(adv ? Visibility::Visible : Visibility::Collapsed);
+        CommentInput().Visibility(adv ? Visibility::Visible : Visibility::Collapsed);
+        PickButton().Visibility(adv ? Visibility::Visible : Visibility::Collapsed);
+        SimpleAddPanel().Visibility(adv ? Visibility::Collapsed : Visibility::Visible);
+
+        if (!adv) CommentInput().Text(L"");
+        // 切换模式丢弃上一种模式的临时输入，避免隐藏的条件被「添加」提交
+        PopulateConditions(false, std::vector<ConditionItem>{ ConditionItem{} });
+        PickInfo().Text(L"");
+        PickInfo().Foreground(Media::SolidColorBrush(kTextDimColor));
+    }
+
+    void PopupBlockerPage::DragPick_PointerPressed(IInspectable const&,
+        winrt::Microsoft::UI::Xaml::Input::PointerRoutedEventArgs const& args)
+    {
+        if (!args.GetCurrentPoint(DragPickButton()).Properties().IsLeftButtonPressed()) return;
+        // 延后到按钮指针事件处理完再接管鼠标捕获，否则会被按钮自己的捕获覆盖
+        DispatcherQueue().TryEnqueue([weakThis = get_weak()]()
+            {
+                if (auto self = weakThis.get()) self->BeginSimpleDragPick();
+            });
+    }
+
+    void PopupBlockerPage::BeginSimpleDragPick()
+    {
+        // 左键仍按住才进入拖动选窗；快速点击（已松开）直接忽略
+        if (!(::GetAsyncKeyState(VK_LBUTTON) & 0x8000)) return;
+
+        auto window = winrt::winui::implementation::App::window;
+        if (!window) return;
+        auto native = window.try_as<::IWindowNative>();
+        HWND hwnd{};
+        if (!native || FAILED(native->get_WindowHandle(&hwnd)) || !hwnd) return;
+
+        WindowPicker::Start(hwnd, [weakThis = get_weak()](WindowPicker::PickResult r)
+            {
+                if (auto self = weakThis.get())
+                    self->ApplySimplePick(r.exe, r.title, r.judgement);
+            }, true);
+    }
+
+    void PopupBlockerPage::ApplySimplePick(std::wstring const& exe, std::wstring const& title, std::wstring const& judgement)
+    {
+        if (exe.empty())
+        {
+            PopulateConditions(false, std::vector<ConditionItem>{ ConditionItem{} });
+            PickInfo().Text(L"⚠ 没有识别到窗口进程，请重试。");
+            PickInfo().Foreground(Media::SolidColorBrush(kWarnColor));
+            return;
+        }
+
+        // 普通模式固定为「进程 精确」单条件，不暴露字段/模式组合
+        PopulateConditions(false, std::vector<ConditionItem>{ ConditionItem{ 0, 1, exe } });
+        PickInfo().Text(L"已填入：进程 精确 " + exe +
+            (title.empty() ? L"" : L"（弹窗标题：" + title + L"）") +
+            L"\n" + judgement + L"\n点击「添加」保存规则。");
+        PickInfo().Foreground(Media::SolidColorBrush(kTextDimColor));
+    }
+
+    void PopupBlockerPage::ReloadRulesFromEngine(std::wstring selectedKey)
+    {
+        // 编辑社区规则会将它移动到本地分组，按规则键恢复选择。
+        int selected = RulesList().SelectedIndex();
+        if (selectedKey.empty() && selected >= 0 && static_cast<size_t>(selected) < m_visibleIndex.size()) {
+            auto index = m_visibleIndex[selected];
+            if (index < m_rules.size()) selectedKey = PopupBlocker::RuleKey(ToEngineRule(m_rules[index]));
+        }
         m_rules.clear();
         std::vector<PopupBlocker::Rule> cur;
         { std::lock_guard lock(PopupBlocker::RulesMutex); cur = PopupBlocker::Rules; }
@@ -437,12 +521,30 @@ namespace winrt::winui::implementation
         std::stable_partition(m_rules.begin(), m_rules.end(),
             [](RuleItem const& r) { return !r.fromCommunity; });
 
-        RefreshList();
+        RefreshList(std::move(selectedKey));
         UpdateCommunityRestoreButtonVisibility();
     }
 
-    void PopupBlockerPage::RefreshList()
+    void PopupBlockerPage::RefreshList(std::wstring selectedKey)
     {
+        if (!m_rulesScrollViewer) {
+            std::function<DependencyObject(DependencyObject)> walk =
+                [&](DependencyObject d) -> DependencyObject {
+                if (!d) return nullptr;
+                if (auto sv = d.try_as<Controls::ScrollViewer>()) return sv;
+                int n = Media::VisualTreeHelper::GetChildrenCount(d);
+                for (int i = 0; i < n; ++i) {
+                    auto r = walk(Media::VisualTreeHelper::GetChild(d, i));
+                    if (r) return r;
+                }
+                return nullptr;
+                };
+            if (auto found = walk(RulesList())) m_rulesScrollViewer = found.try_as<Controls::ScrollViewer>();
+        }
+        // 整表重建（改启用开关、编辑规则）时保留滚动位置与选中项
+        double savedOffset = m_rulesScrollViewer ? m_rulesScrollViewer.VerticalOffset() : 0.0;
+        size_t prevVisible = m_visibleIndex.size();
+
         m_buildingRows = true;
         RulesList().Items().Clear();
         m_visibleIndex.clear();
@@ -519,6 +621,18 @@ namespace winrt::winui::implementation
             if (m_rules[i].fromCommunity) appendItem(i);
 
         m_buildingRows = false;
+        if (!selectedKey.empty()) {
+            for (size_t row = 0; row < m_visibleIndex.size(); ++row) {
+                if (PopupBlocker::RuleKey(ToEngineRule(m_rules[m_visibleIndex[row]])) == selectedKey) {
+                    RulesList().SelectedIndex(static_cast<int>(row));
+                    break;
+                }
+            }
+        }
+        if (savedOffset > 0 && m_visibleIndex.size() == prevVisible) {
+            RulesList().UpdateLayout();
+            m_rulesScrollViewer.ChangeView(nullptr, savedOffset, nullptr, true);
+        }
         UpdateCommunityRestoreButtonVisibility();
     }
 
@@ -714,6 +828,12 @@ namespace winrt::winui::implementation
         std::vector<ConditionItem> conds = ReadConditions(false);
         if (conds.empty()) conds.push_back(ConditionItem{});
 
+        if (!m_advancedAdd && conds.size() == 1 && conds[0].pattern.empty()) {
+            PickInfo().Text(L"⚠ 请先把「拖动选取窗口」按钮拖到目标弹窗上。");
+            PickInfo().Foreground(Media::SolidColorBrush(kWarnColor));
+            return;
+        }
+
         for (auto const& c : conds) {
             if (c.fieldType != kRandomClassField && c.pattern.empty()) {
                 PickInfo().Text(L"⚠ 模式串不能为空，未添加。");
@@ -806,8 +926,14 @@ namespace winrt::winui::implementation
         HWND hwnd{};
         if (!native || FAILED(native->get_WindowHandle(&hwnd)) || !hwnd) return;
 
-        WindowPicker::Start(hwnd, [this](WindowPicker::PickResult r)
+        WindowPicker::Start(hwnd, [this, weak = get_weak()](WindowPicker::PickResult r)
             {
+                auto lifetime = weak.get();
+                if (!lifetime) return;
+                if (!r.hwnd) {
+                    PickInfo().Text(L"目标窗口已失效，请重新选取。");
+                    return;
+                }
                 if (m_addRows.empty()) AddConditionRow(false, ConditionItem{});
                 ConditionRow* row = m_addRows.back().get();
                 int fieldIdx = row->fieldCombo.SelectedIndex();
@@ -828,10 +954,12 @@ namespace winrt::winui::implementation
                 if (value.empty()) value = r.exe;
 
                 row->patternBox.Text(hstring(value));
+
                 PickInfo().Text(L"exe: " + r.exe +
                     L"\npath: " + r.processPath +
                     L"\nclass: " + r.className +
-                    L"\ntitle: " + r.title);
+                    L"\ntitle: " + r.title +
+                    L"\n" + r.judgement);
                 PickInfo().Foreground(Media::SolidColorBrush(
                     kTextDimColor));
             });
@@ -1098,7 +1226,7 @@ namespace winrt::winui::implementation
             PickInfo().Foreground(Media::SolidColorBrush(kWarnColor));
             co_return;
         }
-        ReloadRulesFromEngine();
+        ReloadRulesFromEngine(PopupBlocker::RuleKey(updated));
 
         if (conflict) {
             size_t conflictRealAfter = kInvalidIndex;
